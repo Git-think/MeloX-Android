@@ -12,13 +12,15 @@ import com.lladlam.melox.playback.PlaybackTrackIdentity
 internal fun rememberBilibiliLyricOffset(mediaId: String?): Int {
     val context = LocalContext.current.applicationContext
     val identity = remember(mediaId) { mediaId?.let(PlaybackTrackIdentity::decode) }
-    if (identity?.sourceId?.builtIn != MusicSource.Bilibili) return 0
-    val offset by BilibiliLyricOffsetStore.state(context, identity.value)
+    if (!isBilibiliMediaId(mediaId)) return 0
+    val offset by BilibiliLyricOffsetStore.state(context, identity!!.value)
     return offset
 }
 
 internal fun effectiveBilibiliLyricAdvance(globalAdvanceMs: Int, trackOffsetMs: Int): Long =
     BilibiliLyricOffsetStore.effectiveAdvance(globalAdvanceMs, trackOffsetMs)
 
-internal fun isBilibiliMediaId(mediaId: String?): Boolean =
-    mediaId?.let(PlaybackTrackIdentity::decode)?.sourceId?.builtIn == MusicSource.Bilibili
+internal fun isBilibiliMediaId(mediaId: String?): Boolean {
+    val sourceId = mediaId?.let(PlaybackTrackIdentity::decode)?.sourceId ?: return false
+    return sourceId.builtIn == MusicSource.Bilibili || sourceId.builtIn == null
+}

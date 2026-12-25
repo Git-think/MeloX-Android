@@ -147,6 +147,9 @@ tasks.named("preBuild").configure { dependsOn(downloadOnnxRuntime) }
 android {
     namespace = "com.lladlam.melox"
     compileSdk = 37
+    // Glasmio 0.1.7 is compiled against Android 37.1; keep the runtime
+    // target on 37 while compiling against the matching minor platform.
+    compileSdkMinor = 1
 
     // OpenJTalk G2P frontend (Japanese AutoSync). Sources are vendored under
     // app/src/main/cpp/third_party/open_jtalk (Modified BSD).
@@ -158,18 +161,27 @@ android {
         abi {
             isEnable = true
             reset()
-            include("arm64-v8a", "armeabi-v7a")
+            if (providers.gradleProperty("meloxEmulator").orNull == "true") {
+                include("x86_64")
+            } else {
+                include("arm64-v8a", "armeabi-v7a")
+            }
             // Existing fork release/update workflows publish a fixed-name universal APK.
             isUniversalApk = true
         }
     }
 
+    val buildRevision = providers.gradleProperty("meloxBuildRev").orElse("1").map { raw ->
+        requireNotNull(raw.toIntOrNull()?.takeIf { it > 0 }) { "meloxBuildRev must be a positive integer" }
+    }
     defaultConfig {
+        buildConfigField("int", "BUILD_REV", buildRevision.get().toString())
         applicationId = "com.lladlam.melox.android"
         minSdk = 24
         targetSdk = 37
-        versionCode = 29
-        versionName = "0.7.4"
+        // 0.8.0 v2 已占用 32；0.8.1 从 33 起，每次重发递增。
+        versionCode = 32 + buildRevision.get()
+        versionName = "0.8.1"
         testInstrumentationRunner = providers.gradleProperty("meloxTestInstrumentationRunner")
             .getOrElse("com.lladlam.melox.core.autosync.AutoSyncDeviceRunner")
         externalNativeBuild {
@@ -193,9 +205,17 @@ android {
         //   · MeloXApp 里那段「按播放页可见性切 SENSOR/PORTRAIT」的代码整个跳过
         // ⚠ 改这里会让 release/debug 跟着解锁 ⇒ 只允许在 buildType 里覆写，不要动这一行。
         buildConfigField("boolean", "UNLOCK_ORIENTATION", "false")
+        buildConfigField("boolean", "PERF_OVERLAY", "false")
+        // 性能浮层的**构建期**开关：不能只看 BuildConfig.DEBUG —— debugPerf 是
+        // `isDebuggable = false` 的优化版（关掉 ART 解释器），DEBUG 恒 false，
+        // 于是「设置里打开浮层却不显示」。debug / debugPerf 单独置 true。
     }
 
     androidResources {
+        // ⚠ `packaging.resources.excludes` 只作用于 **Java 资源**，管不到 Android assets：
+        //   Glasmio 的 72 MB `assets/glasmio/sfcompose/*.sfc` 必须在这里排除
+        //   （aapt 的 ignoreAssetsPattern）。MeloX 的图标走自绘 `MeloXSymbol`，不读这些。
+        ignoreAssetsPatterns += "glasmio"
         // Keep only the locales declared in res/xml/locales_config.xml. AndroidX
         // and Material ship dozens of unused translations; filtering them trims
         // resources.arsc and the per-locale configuration set.
@@ -234,12 +254,13 @@ android {
             storePassword = keystorePassword
             keyAlias = keyAliasValue
             keyPassword = keyPasswordValue
-            // minSdk is 26, so every device this app can run on understands APK
-            // Signature Scheme v2 — AGP therefore never emits a v1 (JAR)
-            // signature and silently ignores enableV1Signing. Spell out v2 + v3
-            // explicitly anyway: v3 is what a hand-signed APK would carry and it
-            // keeps key rotation possible. v4 (fs-verity) stays off — it needs a
-            // matching .idsig and buys nothing for adb installs.
+            // minSdk is 24, so every device this app can run on understands APK
+            // Signature Scheme v2 (introduced in Android 7.0) — AGP therefore
+            // never emits a v1 (JAR) signature and silently ignores
+            // enableV1Signing. Spell out v2 + v3 explicitly anyway: v3 is what a
+            // hand-signed APK would carry and it keeps key rotation possible. v4
+            // (fs-verity) stays off — it needs a matching .idsig and buys
+            // nothing for adb installs.
             enableV2Signing = true
             enableV3Signing = true
             enableV4Signing = false
@@ -248,15 +269,21 @@ android {
 
     buildTypes {
         getByName("debug") {
-            // 本地调试包必须能与「官方 MeloX 安卓版」同时安装。
-            // 官方占 com.lladlam.melox.android（release key 签名），本工作区的
-            // debug key 包因此落到 com.lladlam.melox.android.dev。
-            // ⚠ 不要删这个后缀：同名不同签名会直接
-            //   INSTALL_FAILED_UPDATE_INCOMPATIBLE，两个包只能留一个。
-            // Manifest 的 authorities 全是 ${applicationId}.xxx 模板（.androidx-startup
-            // / .fileprovider / .shizuku），换 id 自动错开，无需额外改动。
-            // Override for same-phone LAN regression with a second debug install.
-            applicationIdSuffix = providers.gradleProperty("meloxDebugApplicationIdSuffix").getOrElse(".dev")
+            // 默认使用 .dev 包名，保证调试包能与商店版共存。
+            // 真机覆盖测试需要同一包名时，用
+            //   ./gradlew :app:assembleDebug -PmeloxDebugSamePackage=true
+            // 让 debug 变体复用 release 包名与 release 签名，可直接覆盖安装，
+            // 数据不会丢；不要把它用于日常开发（会替换官方安装）。
+            val samePackageAsRelease = providers.gradleProperty("meloxDebugSamePackage")
+                .orNull?.toBoolean() == true
+            if (samePackageAsRelease) {
+                applicationIdSuffix = ""
+                meloxReleaseSigning?.let { signingConfig = it }
+            } else {
+                // Manifest 的 authorities 全是 ${applicationId}.xxx 模板（.androidx-startup
+                // / .fileprovider / .shizuku），换 id 自动错开，无需额外改动。
+                applicationIdSuffix = providers.gradleProperty("meloxDebugApplicationIdSuffix").getOrElse(".dev")
+            }
         }
 
         // ── debugPerf：不卡的 debug ──────────────────────────────────────────
@@ -282,6 +309,8 @@ android {
             //            ② MeloXApp.kt 跳过运行时 SENSOR/PORTRAIT 强制切换
             // ⛔ 不要把这一行挪到 debug / release —— 只这一版解锁。
             buildConfigField("boolean", "UNLOCK_ORIENTATION", "true")
+            // 性能浮层：debugPerf 的 DEBUG 恒 false，必须用构建期开关单独打开。
+            buildConfigField("boolean", "PERF_OVERLAY", "true")
             // ⚠ 核心开关：ART 恢复优化 + 手写 Baseline Profile 才会被真正用于 AOT。
             isDebuggable = false
             isMinifyEnabled = true
@@ -337,7 +366,20 @@ android {
     }
 
     packaging {
-        jniLibs.excludes += setOf("**/x86/**", "**/x86_64/**")
+        // ── 体积（0.8.x）：两处实测收益 ────────────────────────────────────────
+        // ① Glasmio 把整套 SF Symbols 以 assets/glasmio/sfcompose/*.sfc 打进包，
+        //    75 个文件 72 MB，且本身已是二进制资源（Deflate 只省 1~2%）。MeloX 的
+        //    图标全部走自绘的 MeloXSymbol，没有调用 SfIcon，所以整目录排除。
+        // ② .so 默认 Stored（不压缩、可 mmap）：onnxruntime 34 MB + ja_g2p 12.8 MB
+        //    实打实占位。改用 legacy packaging 让 AGP 压缩原生库，安装时解压；
+        //    代价是启动不再 mmap，冷启略慢。
+        jniLibs.useLegacyPackaging = true
+        if (providers.gradleProperty("meloxEmulator").orNull == "true") {
+            dex.useLegacyPackaging = false
+        } else {
+            // Existing fork release/update workflows bundle ARM only.
+            jniLibs.excludes += setOf("**/x86/**", "**/x86_64/**")
+        }
         resources.excludes += "/META-INF/{AL2.0,LGPL2.1}"
         resources.excludes += "/google/protobuf/**"
         // Build-time profile source. ART consumes the compiled
@@ -362,6 +404,9 @@ android {
 
     // Feed the authored profile into every variant that ships to a device.
     sourceSets {
+        providers.gradleProperty("meloxMigrationAssets").orNull?.let { root ->
+            getByName("androidTest").assets.srcDir(root)
+        }
         getByName("main") {
             resources.srcDir("src/main/baselineProfiles")
             // Translations live outside `res/` so a contributor can add one folder
@@ -430,13 +475,15 @@ dependencies {
         include("musickitauth-release-*.aar", "mediaplayback-release-*.aar")
     })
 
-    val composeBom = platform("androidx.compose:compose-bom:2026.06.00")
+    val composeBom = platform("androidx.compose:compose-bom:2026.09.00")
     implementation(composeBom)
 
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
     implementation("androidx.compose.foundation:foundation")
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-core")
+    implementation("androidx.compose.material:material-icons-extended")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.10.0")
@@ -447,8 +494,21 @@ dependencies {
     // ui/glass are adapted from the project's official LiquidButton and
     // LiquidBottomTabs examples while preserving MeloX's iOS geometry.
     implementation("io.github.kyant0:backdrop:2.0.0")
-    implementation("io.github.kyant0:shapes:1.2.0")
+    implementation("io.github.kyant0:shapes:1.2.1")
     implementation("io.github.kyant0:capsule:2.1.3")
+    implementation("sh.calvin.reorderable:reorderable:3.1.0")
+
+    // Glasmio liquid-glass menus. The AARs declare minSdk 31; the manifest
+    // override keeps Android 7-11 installable, where MeloX uses its own
+    // dropdown implementation instead of composing Glasmio menus. Local AARs
+    // pin the Compose version and carry the fork's bottom-bar changes.
+    implementation(files("libs/glasmio-glass-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-ui-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-core-0.1.7-release.aar"))
+    implementation(files("libs/glasmio-icons-0.1.7-melox.aar"))
+    // Sonify PageGradient / TrackBackdropGradient quantizer (material-color-utilities
+    // Java port used by the upstream Sonify project). GPL-3.0-compatible dependency.
+    implementation("me.tatarka.google.material:material-color-utilities:0.1.2")
 
     implementation("androidx.media3:media3-common:1.10.1")
     implementation("androidx.media3:media3-datasource:1.10.1")
@@ -467,6 +527,7 @@ dependencies {
 
     implementation("io.coil-kt.coil3:coil-compose:3.5.0")
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.5.0")
+    implementation("com.google.code.gson:gson:2.11.0")
     implementation("com.squareup.okhttp3:okhttp:5.3.0")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.3.0")
     // LX Music-compatible user source scripts run in an isolated QuickJS context.
@@ -490,10 +551,25 @@ dependencies {
     // real hidden interfaces at runtime; this module is never packaged in the APK.
     compileOnly(project(":hidden-api"))
 
+    androidTestImplementation("junit:junit:4.13.2")
+    androidTestImplementation("androidx.test:runner:1.6.2")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
+    testImplementation(platform("androidx.compose:compose-bom:2026.06.00"))
+    testImplementation("androidx.compose.runtime:runtime")
+    testImplementation("androidx.compose.ui:ui-geometry")
+    testImplementation("androidx.compose.ui:ui-unit")
 
     debugImplementation("androidx.compose.ui:ui-tooling")
     implementation("androidx.profileinstaller:profileinstaller:1.4.1")
     baselineProfile(project(":baselineprofile"))
+}
+
+tasks.withType<org.gradle.api.tasks.testing.Test>().configureEach {
+    System.getenv("MELOX_MIGRATION_FIXTURES")?.let { root ->
+        inputs.files(fileTree(root) {
+            include("bundles/*.melox-plugin", "older/*.melox-plugin")
+        })
+    }
 }

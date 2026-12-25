@@ -56,12 +56,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.GlassSurface
+import io.github.neoruaa.glasmio.glass.render.ProvideGlassMaterialContext
+import io.github.neoruaa.glasmio.glass.render.rememberGlassMaterialContext
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
+import androidx.compose.material3.MaterialTheme
 import coil3.compose.AsyncImage
 import com.lladlam.melox.R
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
-import com.lladlam.melox.ui.glass.meloXGlassSurface
 import com.lladlam.melox.ui.glass.meloXLiquidButton
+import com.lladlam.melox.ui.glass.meloXGlassSurface
 
 /** Compact artwork-led output panel; the glass renderer remains shared with the player. */
 @Composable
@@ -85,28 +92,40 @@ internal fun MeloXAudioOutputPlaybackPanel(
     val playPauseMorph = rememberMeloXPlayPauseMorph(state.isPlaying)
     val prevPulse = rememberMeloXConveyorPulse()
     val nextPulse = rememberMeloXConveyorPulse()
+    val fallbackBackdrop = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
+    // Dialog 是独立窗口，采样前必须换算跨窗口坐标。
+    val crossWindow = io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop(
+        com.lladlam.melox.ui.glass.LocalPlayerGlasmioBackdrop.current ?: fallbackBackdrop,
+    )
+    val materialContext = rememberGlassMaterialContext(inheritLuminance = false)
+    com.lladlam.melox.ui.glass.MeloXGlasmioCaptureWhile(true)
+    val backdrop = com.lladlam.melox.ui.glass.rememberPlayerSnapshotBackdrop() ?: crossWindow
+    if (!com.lladlam.melox.ui.glass.playerGlassReady(true)) return
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Box(
-                Modifier.fillMaxSize().background(Color.Black.copy(alpha = .20f)).clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss,
-                ),
-            )
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Column(
-                    Modifier.safeDrawingPadding().padding(horizontal = 28.dp)
-                        .widthIn(max = 360.dp).fillMaxWidth()
-                        .clip(RoundedCornerShape(38.dp))
-                        .meloXGlassSurface(
+        GlasmioBackdropProvider(backdrop) {
+            ProvideGlassMaterialContext(materialContext) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Box(
+                        Modifier.fillMaxSize().background(Color.Black.copy(alpha = .20f)).clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = onDismiss,
+                        ),
+                    )
+                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                        GlassSurface(
+                            modifier = Modifier.safeDrawingPadding().padding(horizontal = 28.dp)
+                                .widthIn(max = 360.dp).fillMaxWidth(),
+                            backdrop = backdrop,
                             shape = RoundedCornerShape(38.dp),
-                            tint = Color.Black.copy(alpha = .10f),
-                            surfaceColor = Color.Black.copy(alpha = .28f),
-                        )
+                            emphasis = GlassEmphasis.Regular,
+                            navigationSurfaceColor = Color.Black.copy(alpha = .20f),
+                            content = {
+                Column(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(38.dp))
                         .clickable(
                             interactionSource = remember { MutableInteractionSource() },
                             indication = null,
@@ -217,20 +236,26 @@ internal fun MeloXAudioOutputPlaybackPanel(
                     )
                     Spacer(Modifier.height(16.dp))
                     actions()
-                    Row(
-                        Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(22.dp))
-                            .meloXLiquidButton(
-                                shape = RoundedCornerShape(22.dp),
-                                surfaceColor = if (localSelected) Color(0xFFFFFDEB) else Color.Black.copy(alpha = .40f),
-                            )
-                            .clickable(role = Role.Button, onClick = onOutputClick)
-                            .padding(horizontal = 18.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (localSelected) Color(0xFF4786FF) else Color.White)
-                        Text(outputName, color = if (localSelected) Color.Black else Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp))
-                    }
+                    GlassSurface(
+                        modifier = Modifier.fillMaxWidth().height(56.dp),
+                        backdrop = backdrop,
+                        shape = RoundedCornerShape(22.dp),
+                        emphasis = if (localSelected) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+                        navigationSurfaceColor = if (localSelected) Color(0xFFFFFDEB) else Color.Black.copy(alpha = .20f),
+                        onClick = onOutputClick,
+                        contentAlignment = Alignment.CenterStart,
+                        content = {
+                            Row(Modifier.padding(horizontal = 18.dp), verticalAlignment = Alignment.CenterVertically) {
+                                MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (localSelected) Color(0xFF4786FF) else Color.White)
+                                Text(outputName, color = if (localSelected) Color.Black else Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 16.dp))
+                            }
+                        },
+                    )
                     devices()
+                }
+                            },
+                        )
+                    }
                 }
             }
         }

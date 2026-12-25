@@ -35,6 +35,17 @@ class PluginAudioContractTest {
         }
     }
 
+    @Test fun lyricsPreserveAuthoredSyllablesAndRejectWordsOutsideTheLine() = runBlocking {
+        val valid = """{"lines":[{"timeMs":10,"durationMs":20,"text":"A","syllables":[{"text":"A","startTimeMs":12,"endTimeMs":28}]}]}"""
+        val document = provider(valid).lyrics(track)
+        assertEquals(com.lladlam.melox.core.lyrics.LyricQuality.WordSynchronized, document.quality)
+        assertEquals(12L, document.lines.single().syllables.single().startTimeMs)
+        try {
+            provider(valid.replace("28", "31")).lyrics(track)
+            fail("syllable outside its line accepted")
+        } catch (_: IllegalArgumentException) { }
+    }
+
     @Test fun resolutionsRejectLocalUrlsUndeclaredDomainsExpiredUrlsAndConnectionHeaders() = runBlocking {
         for (value in listOf("""{"type":"playable","url":"file:///data/private"}""",
             """{"type":"playable","url":"https://other.example.com/a"}""",

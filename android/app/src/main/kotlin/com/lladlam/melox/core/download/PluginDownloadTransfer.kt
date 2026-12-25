@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.download
 
+import android.os.SystemClock
 import android.util.AtomicFile
 import java.io.File
 import java.io.IOException
@@ -18,7 +19,15 @@ internal object PluginDownloadTransfer {
     private val reservations = mutableMapOf<String, Long>()
     private data class Resume(val scope: String, val etag: String, val total: Long)
 
-    fun run(client: OkHttpClient, request: Request, destination: File, scope: () -> String?, active: () -> Boolean, discard: () -> Boolean) {
+    fun run(
+        client: OkHttpClient,
+        request: Request,
+        destination: File,
+        scope: () -> String?,
+        active: () -> Boolean,
+        discard: () -> Boolean,
+        onProgress: ((receivedBytes: Long, totalBytes: Long?) -> Unit)? = null,
+    ) {
         val part = File(destination.path + ".part")
         val metadata = AtomicFile(File(destination.path + ".resume.json"))
         val initialScope = scope()
@@ -28,6 +37,7 @@ internal object PluginDownloadTransfer {
         if (saved == null) { check(!part.exists() || part.delete()); metadata.delete() }
         val offset = if (saved == null) 0 else part.length()
         val builder = request.newBuilder().removeHeader("Range").removeHeader("If-Range").header("Accept-Encoding", "identity")
+            .header("X-MeloX-Usage", "download")
         if (saved != null) builder.header("Range", "bytes=$offset-").header("If-Range", saved.etag)
         var resumable = false
         var reserved = false
@@ -37,6 +47,11 @@ internal object PluginDownloadTransfer {
                 if (response.code in setOf(401, 403)) throw AccessRejected(response.code)
                 if (response.code !in setOf(200, 206)) throw IOException("NETWORK_REQUEST_FAILED")
                 require(response.header("Content-Encoding").let { it == null || it.equals("identity", true) }) { "INVALID_ARGUMENT" }
+                val mime = response.header("Content-Type").orEmpty().substringBefore(';').trim().lowercase()
+                require(!com.lladlam.melox.core.plugin.PluginMediaFormats.unsupportedMime(mime) &&
+                    mime !in setOf("text/html", "application/json", "application/problem+json", "application/xml", "text/xml")) {
+                    "UNSUPPORTED_MEDIA_FORMAT"
+                }
                 val body = requireNotNull(response.body)
                 val etag = response.header("ETag")?.takeIf(::strongEtag)
                 val total: Long
@@ -67,6 +82,8 @@ internal object PluginDownloadTransfer {
                     reserved = true
                 }
                 var received = if (append) offset else 0L
+                val expectedTotal = total.takeIf { it > 0L }
+                onProgress?.invoke(received, expectedTotal)
                 body.byteStream().use { input ->
                     java.io.FileOutputStream(part, append).use { output ->
                         // A 200 replacement must durably discard the old bytes BEFORE recording
@@ -77,14 +94,25 @@ internal object PluginDownloadTransfer {
                             resumable = true
                         } else metadata.delete()
                         val buffer = ByteArray(8192)
+                        var lastPublished = received
+                        var lastPublishedAt = SystemClock.elapsedRealtime()
                         while (true) {
                             check(active() && scope() == initialScope && !Thread.currentThread().isInterrupted) { "SOURCE_UNAVAILABLE" }
-                            val count = input.read(buffer); if (count < 0) break
+                            val count = input.read(buffer)
+                            check(active()) { "SOURCE_UNAVAILABLE" }
+                            if (count < 0) break
                             received += count
                             require(received <= MAX_BYTES && (total < 0 || received <= total)) { "INVALID_ARGUMENT" }
                             output.write(buffer, 0, count)
+                            val now = SystemClock.elapsedRealtime()
+                            if (onProgress != null && (received - lastPublished >= 64L * 1024L || now - lastPublishedAt >= 120L)) {
+                                lastPublished = received
+                                lastPublishedAt = now
+                                onProgress(received, expectedTotal)
+                            }
                         }
                         require(received > 0 && (total < 0 || received == total)) { "INVALID_ARGUMENT" }
+                        onProgress?.invoke(received, expectedTotal ?: received)
                         output.fd.sync()
                     }
                 }

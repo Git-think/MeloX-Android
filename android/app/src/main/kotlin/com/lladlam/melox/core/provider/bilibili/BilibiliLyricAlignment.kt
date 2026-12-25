@@ -2,6 +2,7 @@ package com.lladlam.melox.core.provider.bilibili
 
 import com.lladlam.melox.core.lyrics.LyricTimingKind
 import com.lladlam.melox.core.lyrics.LyricsDocument
+import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicTrack
 import kotlin.math.abs
 import kotlin.math.max
@@ -40,9 +41,12 @@ object BilibiliLyricAlignment {
     fun extractTitleCandidates(rawTitle: String, uploader: String? = null): List<BilibiliTitleCandidate> {
         val decoded = BilibiliProvider.cleanTitle(rawTitle)
             .replace(Regex("[|｜]"), " ")
+            // Variation selectors / zero-width joiners are common in Bilibili
+            // emoji-decorated titles and must not become part of a search term.
+            .replace(Regex("[\uFE0F\u200D\u200B]"), "")
             .replace(WrapperNoise, " ")
             .replace(Regex("""\s+"""), " ")
-            .trim(' ', '-', '_', '·', ':', '：')
+            .trim(' ', '-', '_', '·', ':', '：', '!', '！', '?', '？')
         if (decoded.isBlank()) return emptyList()
         val versions = Version.findAll(decoded).map { it.value }.toList().distinct()
         fun retainVersion(value: String): String {
@@ -66,6 +70,29 @@ object BilibiliLyricAlignment {
                 ordered += BilibiliTitleCandidate(it)
                 ordered += BilibiliTitleCandidate(it, uploader?.takeIf(String::isNotBlank))
             }
+        }
+        // Bilibili cover titles frequently use "song / vocalist" or
+        // "song / vocalist / arranger". Search the leftmost segment as a plain
+        // song title; otherwise the whole slash-joined string can never pass
+        // the catalog matcher even when a perfect song result exists.
+        val slashParts = decoded.split(Regex("""\s*[/／\\]\s*"""))
+            .map { retainVersion(it) }
+            .filter(String::isNotBlank)
+        if (slashParts.size >= 2) {
+            val plainTitle = slashParts.first()
+            ordered += BilibiliTitleCandidate(plainTitle)
+            ordered += BilibiliTitleCandidate(
+                plainTitle,
+                slashParts.drop(1).joinToString(" ").takeIf(String::isNotBlank),
+            )
+        }
+        // "song feat. artist" and "song ft. artist" have the same problem.
+        val featParts = decoded.split(Regex("""(?i)\s+(?:feat\.?|ft\.?|with)\s+"""))
+            .map { retainVersion(it) }
+            .filter(String::isNotBlank)
+        if (featParts.size >= 2) {
+            ordered += BilibiliTitleCandidate(featParts.first())
+            ordered += BilibiliTitleCandidate(featParts.first(), featParts.drop(1).joinToString(" "))
         }
         val separators = listOf(" - ", " – ", " — ", "_", "－")
         separators.firstNotNullOfOrNull { separator ->
@@ -125,7 +152,7 @@ object BilibiliLyricAlignment {
 
     fun selectReplacement(
         candidates: List<MusicTrack>,
-        originalIdentity: String,
+        originalIdentity: MusicResourceId,
         title: String,
         artist: String?,
         consensusDurationMs: Long,
@@ -134,7 +161,8 @@ object BilibiliLyricAlignment {
         val artistKey = normalize(artist.orEmpty())
         if (titleKey.isBlank()) return null
         return candidates.asSequence()
-            .filter { it.id.value != originalIdentity }
+            .filter { it.id.sourceId == originalIdentity.sourceId && it.id != originalIdentity }
+            .filter { parseBilibiliMediaIdentity(it.id.value) != null }
             .filterNot { UnsafeReplacement.containsMatchIn(it.title) }
             .mapNotNull { track ->
                 val duration = track.durationMs ?: return@mapNotNull null
@@ -182,5 +210,5 @@ object BilibiliLyricAlignment {
             }
         }
     }
-    internal fun normalize(value: String): String = value.lowercase().replace(Regex("[^\\p{L}\\p{N}]"), "")
+    internal fun normalize(value: String): String = com.lladlam.melox.core.lyrics.lyricCatalogTextKey(value)
 }

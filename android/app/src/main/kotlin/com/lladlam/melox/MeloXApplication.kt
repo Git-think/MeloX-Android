@@ -8,7 +8,7 @@ import android.content.Context
 import android.content.res.Configuration
 import com.lladlam.melox.core.diagnostics.MeloXCrashStore
 import com.lladlam.melox.core.network.MeloXHttpClient
-import com.lladlam.melox.core.audio.MusicQualityPreferences
+import com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy
 import com.lladlam.melox.core.audio.MusicQualityRuntime
 import com.lladlam.melox.core.diagnostics.MeloXCrashRecorder
 import com.lladlam.melox.ui.animation.MeloXSystemScale
@@ -27,12 +27,40 @@ class MeloXApplication : Application() {
         //    它随小米超级岛那批（b67a94c）一起改，与本地播放器 UI 冲突太大，单独摘会
         //    缺方法定义。需要小米适配时再连同 b67a94c 一起合。
         MeloXCrashStore.install(this)
-        MusicQualityRuntime.selected = MusicQualityPreferences.read(this)
+        MusicQualityRuntime.selected = MeloXNetworkQualityPolicy.effectiveQuality(this)
         MeloXHttpClient.initialize(this)
-        coil3.SingletonImageLoader.setSafe { context -> coil3.ImageLoader.Builder(context).components {
-            add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Guard(context))
-            add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Factory(context))
-        }.build() }
+        // ★ 网易云设备档案：全 App 唯一、持久、自洽的客户端指纹。
+        //   修复前各网络客户端各自 randomHex(26) 生成 deviceId，每次启动全部重随机
+        //   ⇒ 同一账号在一次运行里对网易云表现为多台不同 iPhone。详见 NeteaseDeviceIdentity。
+        com.lladlam.melox.core.network.NeteaseDeviceIdentity.install(this)
+        // ★ 收藏写库：所有写「喜欢」的入口统一走 NeteaseFavoriteSync。
+        //   ① 应用级协程，界面怎么切都不会取消写入；
+        //   ② 仅未发送的操作可以补写，发送结果不明时等待整库确认；
+        //   ③ like 成功后同步写「我喜欢的音乐」的 trackIds，官方 App 立刻可见。
+        com.lladlam.melox.core.network.NeteaseFavoriteOutbox.install(this)
+        com.lladlam.melox.core.network.NeteaseFavoriteOutboxDriver.start(this)
+        com.lladlam.melox.core.network.MeloXNetworkUsage.initialize(this)
+        coil3.SingletonImageLoader.setSafe { context ->
+            // 封面流量单独统计：给 Coil 一个带计数拦截器的 client（共享连接池，不额外开销）。
+            val artworkClient = com.lladlam.melox.core.network.MeloXHttpClient.shared.newBuilder()
+                .addInterceptor(
+                    com.lladlam.melox.core.network.MeloXUsageInterceptor(
+                        com.lladlam.melox.core.network.MeloXNetworkCategory.Artwork,
+                    ),
+                )
+                .build()
+            coil3.ImageLoader.Builder(context).components {
+                add(com.lladlam.melox.core.network.MeloXArtworkThumbnailInterceptor)
+                add(com.lladlam.melox.core.provider.kuwo.KuwoArtworkInterceptor)
+                add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Guard(context))
+                add(com.lladlam.melox.core.plugin.PluginArtworkFetcher.Factory(context))
+                add(
+                    coil3.network.okhttp.OkHttpNetworkFetcherFactory(
+                        callFactory = { artworkClient },
+                    ),
+                )
+            }.build()
+        }
         com.lladlam.melox.core.plugin.MeloXPlugins.start(this)
         // 让 Compose 侧的整页转场（首页 / 搜索 / 资料库 / 播客的一镜到底）跟随**与系统
         // Activity 转场同一个**动画缩放键（TRANSITION_ANIMATION_SCALE）：否则在「过渡动画

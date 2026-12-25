@@ -38,6 +38,15 @@ class CrossProviderPlaybackFallbackResolverTest {
     }
 
     @Test
+    fun cannotRetrySpotifyEvenWhenAnEligibleProviderReturnsItsTrack() {
+        val mislabeled = track(MusicSource.Spotify)
+        val eligible = FakeProvider(MusicSource.QQMusic, listOf(mislabeled), playable = true)
+
+        assertNull(resolver(eligible).resolve(request()))
+        assertEquals(1, eligible.searchCount)
+    }
+
+    @Test
     fun doesNotUsePreviewOrWrongArtist() {
         val resolver = resolver(
             FakeProvider(MusicSource.QQMusic, listOf(track(MusicSource.QQMusic)), playable = false),
@@ -186,12 +195,12 @@ class CrossProviderPlaybackFallbackResolverTest {
     }
 
     @Test
-    fun bilibiliMatchesContainedTitleAndUploader() {
+    fun bilibiliMatchesContainedTitleUploaderAndDuration() {
         val official = track(
             MusicSource.Bilibili,
             title = "尽情享受吧！因为『今天不是明天』✨【兰音原创曲】",
             artist = "兰音Reine",
-            durationMs = 196_000L,
+            durationMs = 259_000L,
         )
 
         val result = resolver(FakeProvider(MusicSource.Bilibili, listOf(official), playable = true))
@@ -208,11 +217,11 @@ class CrossProviderPlaybackFallbackResolverTest {
     }
 
     @Test
-    fun bilibiliMatchesContainedTitleAndDurationWhenUploaderDiffers() {
+    fun bilibiliRejectsCoverEvenWithMatchingUploaderAndDuration() {
         val cover = track(
             MusicSource.Bilibili,
             title = "【翻唱】今天不是明天",
-            artist = "某UP主",
+            artist = "兰音Reine",
             durationMs = 261_000L,
         )
 
@@ -225,8 +234,7 @@ class CrossProviderPlaybackFallbackResolverTest {
                 ),
             )
 
-        assertEquals(MusicSource.Bilibili, result?.source)
-        assertEquals(cover.id.value, result?.resourceId)
+        assertNull(result)
     }
 
     @Test

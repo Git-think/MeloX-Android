@@ -12,6 +12,12 @@
 | playback | resolvePlayback(track, quality) | 歌曲点击 → 现有播放队列/Media3 |
 | lyrics | lyrics(track) | 现有歌词加载器 |
 | playlists | playlists(page, pageSize), searchPlaylists(query, page, pageSize), playlistDetail(id, page, pageSize) | 动态音源 → 歌单 → 详情/上下页 |
+| playlistWrite | writablePlaylists(page, pageSize), addTrackToPlaylist(track, playlistId) | 歌曲菜单 → 添加到已有歌单 |
+| playlistCreate | createPlaylist(name) | 我的歌单 → 新建，或歌曲菜单 → 新建并添加（后者需 `playlistWrite`） |
+| playlistRename | renamePlaylist(playlistId, name) | 插件歌单详情 → 改名。详情返回 `isEditable: true` 才显示 |
+| playlistDelete | deletePlaylist(playlistId) | 插件歌单详情 → 删除。详情须标记可编辑，用户须确认 |
+| playlistRemoveMember | removePlaylistMember(playlistId, memberId) | 插件歌单详情 → 按成员移除歌曲 |
+| playlistReorder | movePlaylistMember(playlistId, memberId, anchorId, before) | 插件歌单详情中将歌曲移到同一页的另一成员前方或后方 |
 | albums | searchAlbums(query, page, pageSize), albumDetail(id, page, pageSize) | 动态音源 → 专辑 → 歌曲 |
 | artists | searchArtists(query, page, pageSize), artistDetail(id, page, pageSize) | 动态音源 → 歌手 → 歌曲 |
 | rankings | rankings(page, pageSize), rankingTracks(id, page, pageSize) | 动态音源 → 榜单 → 歌曲 |
@@ -19,12 +25,12 @@
 | userLibrary | accountSummary(), userPlaylists(page, pageSize), savedAlbums(page, pageSize), followedArtists(page, pageSize) | 动态音源 → 我的歌单/收藏专辑/关注歌手 |
 | favorites | isFavorite(track), setFavorite(track, favorite) | 歌曲菜单 → 音源收藏状态（和本地统一收藏独立） |
 | download | resolveDownload(track, quality) | 歌曲滑动/菜单下载、现有下载列表 |
-| authentication | authenticationStatus() | 设置 → 音乐源插件 → 账号/检查会话 |
+| authentication | authenticationStatus() | 设置 → 插件 → 账号/检查会话 |
 | resolver | resolveFallback(track, quality) | 第三方音源回退阶段（官方源与内置跨平台匹配之后、LX 之前） |
 
 返回类型详见 `plugin-sdk/src/types.ts` 和 `schema/protocol-v1.schema.json`。目录列表返回
 `MusicPage<T>`；详情返回 `{summary, tracks: MusicPage<MusicTrack>}`，summary.id 必须等于
-请求 ID。所有分页均从 1 开始且保留 total；未声明能力的栏目不显示。不存在的 ID 应报错，
+请求 ID。歌单详情可返回 `memberIds`，与本页歌曲逐项对应。重复歌曲应使用不同的成员 ID。同一歌单的成员 ID 在翻页时也应保持唯一。所有分页均从 1 开始且保留 total；未声明能力的栏目不显示。不存在的 ID 应报错，
 不要将不支持的方法写成返回空列表。HomeFeed 返回 recommendedPlaylists、newSongs、rankings。
 Favorites 查询返回严格 boolean，写入成功 resolve void，失败 reject；不能以猜测状态代替查询。
 Download 使用和播放相同的标准 resolution，宿主只下载 playable，仍检查域名、DNS、配额及启停状态。

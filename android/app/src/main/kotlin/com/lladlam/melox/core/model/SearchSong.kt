@@ -23,6 +23,7 @@ data class SearchSong(
     val providerTrack: MusicTrack? = null,
     val bestQuality: AudioQualityTier? = null,
     val bestBitrate: Int? = null,
+    val playlistMemberId: String? = null,
 ) {
     val playbackUrl: String
         get() = "https://music.163.com/song/media/outer/url?id=$id"

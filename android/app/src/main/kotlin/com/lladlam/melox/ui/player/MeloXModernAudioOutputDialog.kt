@@ -47,7 +47,7 @@ import androidx.core.content.ContextCompat
 import com.lladlam.melox.R
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
@@ -187,15 +187,11 @@ internal fun MeloXModernAudioOutputDialog(
         onDismiss = onDismiss,
     )
 
-    MeloXGlassDialog(
+    MeloXAlertDialog(
         visible = visible && showOutputOptions,
         onDismiss = { showOutputOptions = false },
-    ) {
-        Text(
-            stringResource(R.string.player_output_devices),
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold,
-        )
+        title = stringResource(R.string.player_output_devices),
+    ) { close ->
         selectedName?.let {
             Text(
                 stringResource(R.string.player_output_current, it),
@@ -235,9 +231,9 @@ internal fun MeloXModernAudioOutputDialog(
                                 if (activeRouter != null && builtin != null &&
                                     selectAudioOutput(activeRouter, builtin)
                                 ) {
-                                    onDismiss()
+                                    close(onDismiss)
                                 } else if (showSystemAudioOutputSwitcher(context)) {
-                                    onDismiss()
+                                    close(onDismiss)
                                 } else {
                                     error = context.getString(R.string.player_output_unavailable)
                                 }
@@ -245,10 +241,10 @@ internal fun MeloXModernAudioOutputDialog(
                             }
                             val activeRouter = router
                             if (activeRouter != null && selectAudioOutput(activeRouter, option.route)) {
-                                onDismiss()
+                                close(onDismiss)
                             } else {
                                 error = context.getString(R.string.player_output_switch_failed)
-                                if (showSystemAudioOutputSwitcher(context)) onDismiss()
+                                if (showSystemAudioOutputSwitcher(context)) close(onDismiss)
                             }
                         }
                         .padding(horizontal = 8.dp, vertical = 11.dp),

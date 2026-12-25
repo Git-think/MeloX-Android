@@ -20,6 +20,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,11 +36,11 @@ import androidx.compose.ui.unit.sp
 import com.lladlam.melox.R
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.MusicQualityPreferences
+import com.lladlam.melox.core.download.BatchDownloadTarget
 import com.lladlam.melox.core.download.MeloXDownloadPlaylistRef
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.download.MeloXProviderDownloadStore
 import com.lladlam.melox.core.music.provider.MeloXMusicProviders
-import com.lladlam.melox.core.music.provider.DownloadCapability
 import com.lladlam.melox.core.music.model.AudioQualityTier
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.ui.glass.MeloXGlassButton
@@ -62,13 +63,19 @@ fun MeloXBatchDownloadSheet(
     val context = LocalContext.current.applicationContext
     val store = remember(context) { MeloXDownloadStore.get(context) }
     val providerStore = remember(context) { MeloXProviderDownloadStore.get(context) }
-    val downloadableSongs = remember(songs) {
-        val providers = MeloXMusicProviders.create(context)
-        songs.filter { song -> song.providerTrack?.let { track -> providers[track.id.sourceId]?.let { it is DownloadCapability && (it.sourceId.builtIn != null || it.supports(com.lladlam.melox.core.music.provider.MusicCapability.Download)) } == true } ?: true }
-    }
-    var selectedIds by remember(downloadableSongs) { mutableStateOf(downloadableSongs.map(SearchSong::id).toSet()) }
+    val providers = remember(context) { MeloXMusicProviders.create(context) }
+    val providerGeneration by providers.changes.collectAsState()
     var quality by remember { mutableStateOf(MusicQualityPreferences.read(context)) }
-    val selectedSongs = remember(downloadableSongs, selectedIds) { downloadableSongs.filter { it.id in selectedIds } }
+    val downloadableSongs = remember(songs, quality, providerGeneration) {
+        songs.mapNotNull { song -> BatchDownloadTarget.forSong(song, quality)?.let { it to song } }
+            .filter { (target, _) -> target is BatchDownloadTarget.Legacy || MeloXProviderDownloadStore.canDownload(providers, target.id.sourceId) }
+            .distinctBy { (target, _) -> target.key }
+    }
+    val availableKeys = remember(downloadableSongs) { downloadableSongs.mapTo(linkedSetOf()) { it.first.key } }
+    // Preserve the user's choices across quality changes and prune unavailable sources at dispatch.
+    var explicitSelection by remember(songs) { mutableStateOf<Set<String>?>(null) }
+    val selectedKeys = explicitSelection?.intersect(availableKeys) ?: availableKeys
+    val selectedSongs = downloadableSongs.filter { (target, _) -> target.key in selectedKeys }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -108,24 +115,24 @@ fun MeloXBatchDownloadSheet(
                         }
                     }
                     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(stringResource(R.string.download_song_progress, selectedIds.size, downloadableSongs.size), fontWeight = FontWeight.SemiBold)
+                        Text(stringResource(R.string.download_song_progress, selectedKeys.size, downloadableSongs.size), fontWeight = FontWeight.SemiBold)
                         Text(
-                            if (selectedIds.size == downloadableSongs.size) stringResource(R.string.library_deselect_all) else stringResource(R.string.library_select_all),
+                            if (selectedKeys.size == downloadableSongs.size) stringResource(R.string.library_deselect_all) else stringResource(R.string.library_select_all),
                             color = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.clickable {
-                                selectedIds = if (selectedIds.size == downloadableSongs.size) emptySet() else downloadableSongs.map(SearchSong::id).toSet()
+                                explicitSelection = if (selectedKeys.size == downloadableSongs.size) emptySet() else availableKeys
                             },
                         )
                     }
                 }
-                items(downloadableSongs, key = SearchSong::id) { song ->
-                    val selected = song.id in selectedIds
+                items(downloadableSongs, key = { it.first.key }) { (target, song) ->
+                    val selected = target.key in selectedKeys
                     MeloXIosListRow(
                         title = song.name,
                         subtitle = song.artists,
                         leading = { MeloXSymbolIcon(MeloXSymbol.Download, Modifier.size(21.dp), MaterialTheme.colorScheme.onSurface, iconSize = 20.sp) },
                         trailing = { Text(if (selected) "✓" else "○", color = MaterialTheme.colorScheme.primary) },
-                        onClick = { selectedIds = if (selected) selectedIds - song.id else selectedIds + song.id },
+                        onClick = { explicitSelection = if (selected) selectedKeys - target.key else selectedKeys + target.key },
                     )
                 }
             }
@@ -138,10 +145,13 @@ fun MeloXBatchDownloadSheet(
                 ) { Text(stringResource(R.string.action_cancel)) }
                 MeloXGlassButton(
                     onClick = {
-                        selectedSongs.forEach { song ->
-                            val track = song.providerTrack
-                            if (track == null) store.start(song, quality, sourcePlaylist)
-                            else providerStore.start(track, quality.toProviderTier())
+                        selectedSongs.forEach { (target, _) ->
+                            when (target) {
+                                is BatchDownloadTarget.Legacy -> store.start(target.song, quality, sourcePlaylist)
+                                is BatchDownloadTarget.Provider -> if (MeloXProviderDownloadStore.canDownload(providers, target.id.sourceId)) {
+                                    providerStore.start(target.track, quality.toProviderTier())
+                                }
+                            }
                         }
                         onDismiss()
                     },
@@ -159,6 +169,6 @@ private fun MusicQuality.toProviderTier(): AudioQualityTier = when (this) {
     MusicQuality.High -> AudioQualityTier.High
     MusicQuality.Lossless -> AudioQualityTier.Lossless
     MusicQuality.HiResolution -> AudioQualityTier.HiResolution
-    MusicQuality.HighDefinitionSurround, MusicQuality.ImmersiveSurround -> AudioQualityTier.Immersive
+    MusicQuality.HighDefinitionSurround, MusicQuality.ImmersiveSurround, MusicQuality.Dolby -> AudioQualityTier.Immersive
     MusicQuality.UltraClearMaster -> AudioQualityTier.Master
 }

@@ -4,6 +4,7 @@ import com.lladlam.melox.core.lyrics.LyricLine
 import com.lladlam.melox.core.lyrics.LyricSource
 import com.lladlam.melox.core.lyrics.LyricsDocument
 import com.lladlam.melox.core.lyrics.MeloXLyricPreference
+import com.lladlam.melox.core.lyrics.TtmlLyricsParser
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import org.junit.Assert.assertEquals
@@ -44,4 +45,36 @@ class MeloXLyricLanguageRoutingTest {
         assertEquals("Original", result.lines.single().text)
         assertEquals(null, result.lines.single().translation)
     }
+
+    @Test
+    fun amllInlineChineseTranslationsSurviveMixedLyricsAndSeparateVocals() {
+        val preference = MeloXLyricPreference.fromSetting("zh-Hans")
+        val parsed = TtmlLyricsParser.parse(
+            """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:ttm="http://www.w3.org/ns/ttml#metadata">
+              <body><div>
+                <p begin="00:01.634" end="00:04.791">
+                  <span begin="00:01.634" end="00:03.000">你的世界才不是</span><span begin="00:03.000" end="00:04.791">MONO</span>
+                  <span ttm:role="x-translation" xml:lang="zh-CN">你的世界才不是单色的</span>
+                </p>
+                <p begin="00:11.346" end="00:13.043">
+                  <span begin="00:11.346" end="00:13.043">If you don't wanna fall asleep</span>
+                  <span ttm:role="x-translation" xml:lang="zh-CN">如果你不想入睡</span>
+                </p>
+                <p begin="00:14.000" end="00:17.000">
+                  <span begin="00:14.000" end="00:16.000">中文原词</span>
+                  <span ttm:role="x-translation" xml:lang="zh-CN">中文原词</span>
+                  <span ttm:role="x-bg"><span begin="00:15.000" end="00:17.000">Welcome</span><span ttm:role="x-translation" xml:lang="zh-CN">欢迎</span></span>
+                </p>
+              </div></body>
+            </tt>
+            """.trimIndent(),
+            preference,
+        )
+        val display = applyLyricTranslationPreference(parsed, preference)
+        assertEquals(listOf("你的世界才不是单色的", "如果你不想入睡", null), display.lines.map { it.translation })
+        assertEquals("欢迎", display.lines.last().accompaniment.single().translation)
+        assertEquals(parsed.lines.map { it.syllables }, display.lines.map { it.syllables })
+    }
+
 }

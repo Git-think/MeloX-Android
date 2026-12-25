@@ -26,19 +26,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import com.lladlam.melox.ui.meloXHaptic
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
-import com.lladlam.melox.core.library.NeteaseLibraryClient
+import com.lladlam.melox.core.music.model.MusicResourceId
+import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.provider.readSourceFavoriteState
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.music.provider.MeloXUnifiedFavorites
+import com.lladlam.melox.core.network.NeteaseFavoriteSync
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.ui.MeloXBottomContentClearance
@@ -51,9 +57,7 @@ import com.lladlam.melox.ui.glass.MeloXPinnedListPage
 import com.lladlam.melox.ui.prepareMeloXPageWindow
 import com.lladlam.melox.ui.startMeloXPage
 import com.lladlam.melox.ui.theme.MeloXTheme
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /** Standalone song information page, matching iOS `SongDetailView`. */
 class MeloXSongDetailActivity : ComponentActivity() {
@@ -122,8 +126,9 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
     val context = LocalContext.current
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
+    val haptic = meloXHaptic()
     val operations = remember(app) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext)
     }
     var liked by remember(song.id) { mutableStateOf<Boolean?>(null) }
     // Invalidates pending favorite lookups so a slow initial load cannot
@@ -142,13 +147,7 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
             return@LaunchedEffect
         }
         runCatching {
-            withContext(Dispatchers.IO) {
-                val session = NeteaseSessionStore(app)
-                if (session.profile == null) session.refreshProfile()
-                val userId = session.profile?.userId ?: return@withContext null
-                val client = NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
-                client.likedSongIdsBlocking(userId).contains(song.id)
-            }
+            readSourceFavoriteState(app, MusicResourceId(MusicSource.Netease, song.id.toString()))
         }.onSuccess { if (generation == favoriteGeneration) liked = it }
     }
 
@@ -161,7 +160,7 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
             MeloXGlassCard(Modifier.fillMaxWidth()) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     AsyncImage(
-                        model = song.artworkUrl,
+                        model = thumbnailArtwork(song.artworkUrl),
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(112.dp).clip(RoundedCornerShape(14.dp)),
@@ -213,26 +212,29 @@ internal fun MeloXSongDetailScreen(song: SearchSong, onBack: () -> Unit) {
                 MeloXGlassButton(
                     onClick = {
                         if (busy) return@MeloXGlassButton
+                        haptic(HapticFeedbackType.Confirm)
                         busy = true
                         val target = liked != true
                         if (unifiedFavoritesEnabled) {
                             // The unified playlist is a local mirror; NetEase still owns the
                             // source of truth used by the next library refresh.
                             liked = MeloXUnifiedFavorites.toggle(app, MeloXUnifiedFavorites.fromNetease(song))
-                            scope.launch {
-                                runCatching { operations.setSongLiked(song.id, target) }
-                                    .onFailure { error = it.message ?: "收藏失败" }
-                                busy = false
+                            NeteaseFavoriteSync.submit(context, song.id, liked == true) { result ->
+                                scope.launch {
+                                    result.onFailure { error = it.message ?: "收藏失败" }
+                                    busy = false
+                                }
                             }
                             return@MeloXGlassButton
                         }
-                        scope.launch {
-                            val generation = favoriteGeneration + 1
-                            favoriteGeneration = generation
-                            runCatching { operations.setSongLiked(song.id, target) }
-                                .onSuccess { if (generation == favoriteGeneration) liked = target }
-                                .onFailure { error = it.message ?: "收藏失败" }
-                            busy = false
+                        val generation = favoriteGeneration + 1
+                        favoriteGeneration = generation
+                        NeteaseFavoriteSync.submit(context, song.id, target) { result ->
+                            scope.launch {
+                                result.onSuccess { if (generation == favoriteGeneration) liked = target }
+                                    .onFailure { error = it.message ?: "收藏失败" }
+                                busy = false
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f),

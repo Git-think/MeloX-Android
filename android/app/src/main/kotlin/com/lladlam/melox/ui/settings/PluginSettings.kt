@@ -1,5 +1,12 @@
 package com.lladlam.melox.ui.settings
 
+import com.lladlam.melox.core.music.model.MusicSource
+import com.lladlam.melox.core.music.provider.ReviewedMigrationPackages
+import androidx.compose.ui.res.stringResource
+import com.lladlam.melox.R
+
+import com.lladlam.melox.core.plugin.PluginUiSlot
+import com.lladlam.melox.ui.plugin.PluginUiEntries
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -15,6 +22,9 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.TextButton
+import com.lladlam.melox.core.plugin.PluginLan
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -37,9 +47,9 @@ import com.lladlam.melox.core.plugin.PluginErrors
 import com.lladlam.melox.core.plugin.PluginManager
 import com.lladlam.melox.core.plugin.PluginManifest
 import com.lladlam.melox.core.plugin.PluginPermissions
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXGlassToggle
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXIosListRow
@@ -49,17 +59,17 @@ import kotlinx.coroutines.withContext
 
 /** Settings uses the same lifecycle owner and dynamic directory as search and playback. */
 @Composable
-internal fun PluginSettings() {
+internal fun PluginSettings(openMarket: () -> Unit) {
     val context = LocalContext.current
     val manager = remember(context) { MeloXPlugins.get(context) }
     val plugins by manager.plugins.collectAsState()
     val damaged by manager.damagedPackages.collectAsState()
     val recoveryError by manager.recoveryError.collectAsState()
-    val selectionRevision by MusicProviderSelectionStore.changes.collectAsState()
-    val selectedSource = remember(selectionRevision) { MusicProviderSelectionStore.selectedSourceId(context) }
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var catalogOpen by remember { mutableStateOf(false) }
+    var catalogArchive by remember { mutableStateOf<ByteArray?>(null) }
     var pendingArchive by remember { mutableStateOf<ByteArray?>(null) }
     var pendingManifest by remember { mutableStateOf<PluginManifest?>(null) }
     var pendingPackage by remember { mutableStateOf<PluginArchiveReader.Package?>(null) }
@@ -88,6 +98,22 @@ internal fun PluginSettings() {
         }
     }
 
+    suspend fun reviewArchive(archive: ByteArray) {
+        val parsed = PluginArchiveReader.inspect(archive)
+        if (parsed.manifest.apiVersion == 2) {
+            withContext(Dispatchers.Main.immediate) { catalogArchive=archive;catalogOpen=true }
+            return
+        }
+        val remembered = manager.publisherFingerprint(parsed.manifest.sourceId)
+        withContext(Dispatchers.Main.immediate) {
+            pendingArchive = archive
+            pendingManifest = parsed.manifest
+            pendingPackage = parsed
+            publisherChangeApproved = false
+            rememberedPublisher = remembered
+        }
+    }
+
     val importer = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) perform {
             val archive = context.contentResolver.openInputStream(uri)?.use { input ->
@@ -101,26 +127,20 @@ internal fun PluginSettings() {
                 }
                 output.toByteArray()
             } ?: error("无法读取插件包")
-            val parsed = PluginArchiveReader.read(archive)
-            val remembered = manager.publisherFingerprint(parsed.manifest.sourceId)
-            withContext(Dispatchers.Main.immediate) {
-                pendingArchive = archive
-                pendingManifest = parsed.manifest
-                pendingPackage = parsed
-                publisherChangeApproved = false
-                rememberedPublisher = remembered
-            }
+            reviewArchive(archive)
         }
     }
 
+    if(catalogOpen) ReviewedCatalogSettings(manager,catalogArchive) { catalogOpen=false;catalogArchive=null }
     pendingManifest?.let { manifest ->
         val previous = plugins[manifest.sourceId]?.manifest
         val previousPublisher = plugins[manifest.sourceId]?.let { it.publisher?.fingerprint ?: "unsigned" }
             ?: rememberedPublisher
         val newPublisher = pendingPackage?.publisher?.fingerprint ?: "unsigned"
         val changedPublisher = previousPublisher != null && previousPublisher != newPublisher
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
+            dismissEnabled = !busy,
             onDismiss = {
                 if (!busy) {
                     pendingManifest = null
@@ -128,12 +148,9 @@ internal fun PluginSettings() {
                     pendingPackage = null
                 }
             },
+            title = if (manifest.apiVersion == 2) "查看只读协议申请" else if (previous == null) "安装 ${manifest.name}" else "更新 ${manifest.name}",
             maxHeightFraction = .92f,
-        ) {
-            Text(
-                if (previous == null) "安装 ${manifest.name}" else "更新 ${manifest.name}",
-                style = MaterialTheme.typography.titleLarge,
-            )
+        ) { close ->
             Column(
                 Modifier
                     .weight(1f, fill = false)
@@ -198,9 +215,11 @@ internal fun PluginSettings() {
             ) {
                 MeloXGlassButton(
                     onClick = {
-                        pendingManifest = null
-                        pendingArchive = null
-                        pendingPackage = null
+                        close {
+                            pendingManifest = null
+                            pendingArchive = null
+                            pendingPackage = null
+                        }
                     },
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
@@ -208,35 +227,38 @@ internal fun PluginSettings() {
                 ) { Text("取消") }
                 MeloXGlassButton(
                     onClick = {
-                        val archive = pendingArchive
-                        if (archive != null) {
-                            val approvedHash = if (changedPublisher && publisherChangeApproved) {
-                                pendingPackage?.archiveSha256
-                            } else null
-                            pendingManifest = null
-                            pendingArchive = null
-                            pendingPackage = null
-                            perform {
-                                if (previous == null) manager.install(archive, approvedHash)
-                                else manager.update(manifest.sourceId, archive, approvedManifest = manifest,
-                                    approvedPublisherArchive = approvedHash)
+                        close {
+                            val archive = pendingArchive
+                            if (archive != null && manifest.apiVersion == 1) {
+                                val approvedHash = if (changedPublisher && publisherChangeApproved) {
+                                    pendingPackage?.archiveSha256
+                                } else null
+                                pendingManifest = null
+                                pendingArchive = null
+                                pendingPackage = null
+                                perform {
+                                    if (previous == null) manager.install(archive, approvedHash)
+                                    else manager.update(manifest.sourceId, archive, approvedManifest = manifest,
+                                        approvedPublisherArchive = approvedHash)
+                                }
                             }
                         }
                     },
-                    enabled = !busy && (!changedPublisher || publisherChangeApproved),
+                    enabled = manifest.apiVersion == 1 && !busy && (!changedPublisher || publisherChangeApproved),
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.BorderedProminent,
-                ) { Text(if (previous == null) "确认安装" else "确认更新") }
+                ) { Text(if (manifest.apiVersion == 2) "未开放安装" else if (previous == null) "确认安装" else "确认更新") }
             }
         }
     }
 
     pendingRemoval?.let { id ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
+            dismissEnabled = !busy,
             onDismiss = { if (!busy) pendingRemoval = null },
-        ) {
-            Text("卸载插件？", style = MaterialTheme.typography.titleLarge)
+            title = "卸载插件？",
+        ) { close ->
             Column(Modifier.padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(id.value, style = MaterialTheme.typography.bodyMedium)
                 Text(
@@ -258,25 +280,28 @@ internal fun PluginSettings() {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MeloXGlassButton(
-                    onClick = { pendingRemoval = null },
+                    onClick = { close { pendingRemoval = null } },
                     enabled = !busy,
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text("取消") }
                 MeloXGlassButton(
                     onClick = {
-                        val clean = cleanPrivateData
-                        pendingRemoval = null
-                        perform {
-                            // Clear private data first: if it fails, the plugin remains
-                            // installed and the user can retry from the same entry.
-                            if (clean) {
-                                val vault = com.lladlam.melox.core.plugin.PluginAccountVault(context, id)
-                                val accounts = vault.accounts().map { it.id }
-                                com.lladlam.melox.core.plugin.PluginStorage.clear(context, id, accounts)
-                                vault.clear()
+                        close {
+                            val clean = cleanPrivateData
+                            pendingRemoval = null
+                            perform {
+                                // Clear private data first: if it fails, the plugin remains
+                                // installed and the user can retry from the same entry.
+                                if (clean) {
+                                    val vault = com.lladlam.melox.core.plugin.PluginAccountVault(context, id)
+                                    val accounts = vault.accounts().map { it.id }
+                                    com.lladlam.melox.core.plugin.PluginStorage.clear(context, id, accounts)
+                                    vault.clear()
+                                    PluginLan.clearOrigin(context, id)
+                                }
+                                manager.uninstall(id)
                             }
-                            manager.uninstall(id)
                         }
                     },
                     enabled = !busy,
@@ -288,12 +313,12 @@ internal fun PluginSettings() {
     }
 
     diagnostics?.let { lines ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { diagnostics = null },
+            title = "插件诊断",
             maxHeightFraction = .85f,
-        ) {
-            Text("插件诊断", style = MaterialTheme.typography.titleLarge)
+        ) { close ->
             SelectionContainer(
                 Modifier
                     .weight(1f, fill = false)
@@ -324,7 +349,7 @@ internal fun PluginSettings() {
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text("清除记录") }
                 MeloXGlassButton(
-                    onClick = { diagnostics = null },
+                    onClick = { close { diagnostics = null } },
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Bordered,
                 ) { Text("关闭") }
@@ -335,18 +360,34 @@ internal fun PluginSettings() {
     Column(Modifier.fillMaxWidth()) {
         MeloXIosGroupedList(surfaceColor = MaterialTheme.colorScheme.surface) {
             MeloXIosListRow(
-                title = "导入 / 更新插件包",
-                detail = if (busy) "处理中…" else "选择文件",
-                onClick = if (busy) null else ({ importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*")) }),
+                title = "插件市场",
+                subtitle = "从 MeloX-Third 下载插件",
+                detail = "浏览",
+                onClick = if (busy) null else openMarket,
                 showTopSeparator = false,
             )
-            if (plugins.isEmpty()) {
+            MeloXIosListRow(
+                title = stringResource(R.string.settings_ui_import),
+                detail = if (busy) stringResource(R.string.settings_ui_busy) else stringResource(R.string.settings_ui_choose),
+                onClick = if (busy) null else ({
+                    try {
+                        importer.launch(arrayOf("application/zip", "application/octet-stream", "*/*"))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                        error = context.getString(R.string.settings_file_picker_unavailable)
+                    }
+                }),
+                showTopSeparator = true,
+            )
+            MeloXIosListRow(title="管理只读插件（V2）", detail="审核 / 会话 / 已保存的禁用包",
+                onClick=if(busy)null else ({catalogArchive=null;catalogOpen=true}),showTopSeparator=true)
+            val legacy=plugins.values.filter{it.manifest.apiVersion!=2}
+            if (legacy.isEmpty()) {
                 MeloXIosListRow(
-                    title = "还没有安装插件",
+                    title = stringResource(R.string.settings_ui_empty),
                     showTopSeparator = true,
                 )
             } else {
-                plugins.values.sortedBy { it.manifest.sourceId.value }.forEach { plugin ->
+                legacy.sortedBy { it.manifest.sourceId.value }.forEach { plugin ->
                     MeloXIosListRow(
                         title = plugin.manifest.name,
                         onClick = { selectedPluginId = plugin.manifest.sourceId },
@@ -423,12 +464,8 @@ internal fun PluginSettings() {
         PluginDetailDialog(
             plugin = selectedPlugin,
             manager = manager,
-            selectedSource = selectedSource,
             busy = busy,
             onDismiss = { selectedPluginId = null },
-            onSetMainSource = {
-                MusicProviderSelectionStore.setSelectedSourceId(context, selectedPlugin.manifest.sourceId)
-            },
             onToggleEnabled = {
                 perform {
                     if (selectedPlugin.status == PluginManager.Status.Enabled) {
@@ -460,16 +497,16 @@ internal fun PluginSettings() {
 private fun PluginDetailDialog(
     plugin: PluginManager.State,
     manager: PluginManager,
-    selectedSource: SourceId,
     busy: Boolean,
     onDismiss: () -> Unit,
-    onSetMainSource: () -> Unit,
     onToggleEnabled: () -> Unit,
     onDiagnostics: () -> Unit,
     onUninstall: () -> Unit,
 ) {
     val context = LocalContext.current
     val manifest = plugin.manifest
+    val compatibility = com.lladlam.melox.playback.LegacyPluginPlayback.forPlugin(manifest.sourceId)
+    compatibility?.initialize(context)
     val statusText = when (plugin.status) {
         PluginManager.Status.Enabled -> "已启用"
         PluginManager.Status.Disabled -> "已禁用"
@@ -478,12 +515,13 @@ private fun PluginDetailDialog(
     var aggregate by remember(manifest.sourceId) {
         mutableStateOf(manifest.sourceId in MusicProviderSelectionStore.unifiedSourceIds(context))
     }
-    MeloXGlassDialog(
+    MeloXAlertDialog(
         visible = true,
+        dismissEnabled = !busy,
         onDismiss = { if (!busy) onDismiss() },
+        title = manifest.name,
         maxHeightFraction = .92f,
-    ) {
-        Text(manifest.name, style = MaterialTheme.typography.titleLarge)
+    ) { close ->
         Column(
             Modifier
                 .weight(1f, fill = false)
@@ -501,17 +539,11 @@ private fun PluginDetailDialog(
             )
             MeloXIosListRow(
                 title = "用途",
-                detail = if (manifest.isMusicSource) "音乐源" else "第三方回退",
-                showTopSeparator = true,
-            )
-            MeloXIosListRow(
-                title = "主音乐源",
                 detail = when {
-                    !manifest.isMusicSource -> "第三方回退"
-                    selectedSource == manifest.sourceId -> "当前"
-                    else -> "设为"
+                    manifest.isMusicSource -> "音乐源"
+                    PluginCapability.Resolver in manifest.capabilities -> "回退解析"
+                    else -> "扩展"
                 },
-                onClick = if (manifest.isMusicSource && !busy) onSetMainSource else null,
                 showTopSeparator = true,
             )
             if (PluginCapability.Search in manifest.capabilities) {
@@ -522,7 +554,7 @@ private fun PluginDetailDialog(
                             checked = aggregate,
                             onCheckedChange = { enabled ->
                                 MusicProviderSelectionStore.setUnifiedPluginEnabled(context, manifest.sourceId, enabled)
-                                aggregate = enabled
+                                aggregate = manifest.sourceId in MusicProviderSelectionStore.unifiedSourceIds(context)
                             },
                             enabled = !busy,
                         )
@@ -530,6 +562,120 @@ private fun PluginDetailDialog(
                     showTopSeparator = true,
                 )
             }
+            if (compatibility != null &&
+                compatibility.isTrusted(plugin.archiveSha256) && plugin.status == PluginManager.Status.Enabled) {
+                val useForLegacy by compatibility.enabled.collectAsState()
+                MeloXIosListRow(
+                    title = "用插件播放旧${compatibility.legacy.displayName}记录",
+                    subtitle = "已有下载优先，开关可随时关闭",
+                    trailing = {
+                        MeloXGlassToggle(checked = useForLegacy, enabled = !busy,
+                            onCheckedChange = { compatibility.setEnabled(context, it) })
+                    },
+                    showTopSeparator = true,
+                )
+            }
+            val catalogBindings = listOf(
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.community to "用插件读取网易云评论、楼中楼和歌曲百科",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.library to "用关联账号插件读取网易云歌单、收藏与最近播放",
+                com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeMutation.route to "用 YouTube Music 插件处理喜欢、订阅和歌单编辑",
+                com.lladlam.melox.core.plugin.ReviewedQQPlaylistWrite.binding to "用同账号 QQ 插件向确认归属的歌单追加歌曲（不改动收藏目录）",
+                com.lladlam.melox.core.plugin.ReviewedQQPlaylistWrite.removal to "允许同账号 QQ 插件移除已确认唯一的普通歌单曲目",
+                com.lladlam.melox.core.provider.qqmusic.LegacyQQFavorite.binding to "用关联插件处理 QQ 音乐喜欢与取消喜欢",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.edits to "用关联插件处理网易云收藏、歌单编辑与订阅（离线生成操作）",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.messages to "用关联插件生成网易云私信读取请求（正文不交给插件）",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.supplemental to "用插件读取网易云云盘、播客订阅和节目详情",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseRecognition.route to "用插件排序网易云识曲候选（不传录音或指纹）",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.charts to "用插件读取网易云排行榜目录",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseCommunity.radio to "用关联账号插件读取每日推荐、私人 FM 和心动模式",
+                com.lladlam.melox.core.plugin.ReviewedSpotifyMedia.binding to "允许受审核的 Spotify 插件使用当前关联账号播放和下载（使用宿主授权引擎）",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.favoriteImport to "从已验收的 Spotify 插件导入当前账号收藏",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.library to "用同一 Spotify 账号的插件读取个人歌单、已保存专辑和关注歌手",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.members to "用同一 Spotify 账号的插件按快照排序、取消关注歌单",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyLibrary.edits to "用同一 Spotify 账号的插件创建、改名和追加可编辑歌单",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyFavorites.binding to "用插件同步同一 Spotify 账号的收藏",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifyDetails.binding to "用插件读取同一 Spotify 账号的歌单、专辑和艺人详情",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifySearch.catalog to "用插件搜索同一 Spotify 账号的歌单、专辑和艺人",
+                com.lladlam.melox.core.provider.spotify.LegacySpotifySearch.binding to "用插件搜索同一 Spotify 账号的歌曲",
+                com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeSearch.binding to "用插件搜索 YouTube Music 游客歌曲",
+                com.lladlam.melox.core.provider.qishui.LegacyQishuiPlaylist.binding to "用插件读取汽水音乐游客歌单",
+                com.lladlam.melox.core.provider.qishui.LegacyQishuiHome.binding to "用插件读取汽水音乐游客推荐",
+                com.lladlam.melox.core.provider.qishui.LegacyQishuiSearch.binding to "用插件搜索汽水音乐游客内容",
+                ReviewedMigrationPackages.qq to "用插件读取 QQ 音乐游客歌曲、首页推荐、详情与排行",
+                com.lladlam.melox.core.plugin.ReviewedQishuiSearch.binding to "允许受审核汽水插件搜索匿名车机歌曲（保留旧歌曲 ID）",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.catalog to "用插件离线转换汽水车机搜索和歌单数据（不传凭据）",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.lyrics to "允许受审核插件读取匿名车机歌词并转换逐字格式",
+                com.lladlam.melox.core.provider.qishui.LegacyCarAdapter.favorites to "用受审核插件读取或更改当前汽水车机账号的收藏（不传票据）",
+                com.lladlam.melox.core.plugin.ReviewedQishuiLibrary.binding to "允许插件读取当前汽水车机账号资料与歌单（包含旧歌单入口；不传票据）",
+                com.lladlam.melox.core.provider.qishui.LegacyQishuiLibrary.binding to "用同账号插件读取汽水 PC 资料与歌单（不替代车机）",
+                ReviewedMigrationPackages.standard to "用插件读取旧酷狗游客目录和榜单",
+                com.lladlam.melox.core.provider.kugou.LegacyLiteReward.route to "用已关联的概念版账号查询会员权益、处理签到与奖励",
+                ReviewedMigrationPackages.lite to "用插件读取酷狗概念版游客目录和榜单",
+                com.lladlam.melox.core.provider.youtubemusic.LegacyYouTubeLibrary.binding to "允许插件读取当前 YouTube Music 频道的资料、歌单、专辑和艺人",
+                ReviewedMigrationPackages.youtube to "用插件读取 YouTube Music 游客目录",
+                ReviewedMigrationPackages.jellyfinDelete to "允许插件删除旧 Jellyfin 歌单",
+                com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.standard to "用插件搜索旧酷狗游客内容",
+                com.lladlam.melox.core.provider.kugou.LegacyKugouSearch.lite to "用插件搜索酷狗概念版游客内容",
+                com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch.binding to "用插件搜索 B 站游客内容",
+                com.lladlam.melox.core.provider.bilibili.LegacyBilibiliSearch.library to "用插件读取旧 B 站收藏夹",
+                com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.binding to "用插件读取旧 Jellyfin 曲库和歌单",
+                com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.favorites to "用插件读写旧 Jellyfin 收藏",
+                com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.playlistWrites to "用插件编辑旧 Jellyfin 歌单",
+                com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.downloads to "用同一 Jellyfin 曲库的插件解析旧歌曲下载",
+                com.lladlam.melox.core.provider.jellyfin.LegacyJellyfinSearch.lyrics to "用同一 Jellyfin 曲库的插件读取旧歌曲歌词",
+                com.lladlam.melox.core.provider.qqmusic.LegacyQQMusicCatalog.binding to "用插件搜索 QQ 音乐歌单、专辑和歌手",
+                com.lladlam.melox.core.provider.kuwo.KuwoProvider.legacySearch to "用插件搜索酷我歌曲",
+                com.lladlam.melox.core.provider.netease.LegacyNeteaseSearch.binding to "用插件搜索网易云歌曲",
+                com.lladlam.melox.core.provider.local.LegacyLocalPlugin.search to "用插件搜索和浏览本地歌曲",
+                com.lladlam.melox.core.provider.local.LegacyLocalPlugin.favorites to "用插件读写本地歌曲收藏",
+                com.lladlam.melox.core.provider.local.LegacyLocalPlugin.playlists to "用插件浏览和编辑本地歌单",
+                com.lladlam.melox.core.provider.local.LegacyLocalPlugin.lyrics to "用插件读取本地缓存歌词",
+            )
+            val downloads = com.lladlam.melox.core.download.ReviewedMediaRoutes.bindings.map {
+                it to "用插件下载旧${it.legacy.displayName}歌曲（保留原下载记录）"
+            }
+            val privateLibraries = com.lladlam.melox.core.music.provider.LinkedPluginLibrary.routes.map {
+                val scope = if (it.legacy in setOf(MusicSource.QQMusic, MusicSource.Kuwo)) "账号资料、个人歌单与歌曲" else "个人歌单"
+                it to "用已关联的${it.legacy.displayName}账号读取$scope"
+            }
+            val writers = com.lladlam.melox.core.provider.kugou.LegacyKugouWriter.routes.map {
+                it to "用已关联的${it.legacy.displayName}账号读取可写歌单并追加歌曲"
+            }
+            val selectors = com.lladlam.melox.core.music.provider.ReviewedMediaSelection.routes.map {
+                it to "用${it.legacy.displayName}插件选择已授权的播放候选（不传媒体地址）"
+            }
+            val lyricLookups = listOf(com.lladlam.melox.core.provider.bilibili.LegacyBilibiliLyricLookup.route to
+                "用插件提取 B 站选集歌词检索词（保留原关联和对齐规则）")
+            for ((binding, title) in catalogBindings + downloads + privateLibraries + writers + selectors + lyricLookups) {
+                if (manifest.sourceId != binding.source || !binding.isTrusted(plugin.archiveSha256) ||
+                    plugin.status != PluginManager.Status.Enabled) continue
+                binding.initialize(context)
+                val enabled by binding.enabled.collectAsState()
+                MeloXIosListRow(
+                    title = title,
+                    trailing = {
+                        MeloXGlassToggle(checked = enabled, enabled = !busy,
+                            onCheckedChange = { binding.setEnabled(context, it) })
+                    },
+                    showTopSeparator = true,
+                )
+            }
+            val lyricCompatibility = com.lladlam.melox.playback.LegacyPluginLyrics.forPlugin(manifest.sourceId)
+            if (lyricCompatibility != null && lyricCompatibility.isTrusted(plugin.archiveSha256) &&
+                plugin.status == PluginManager.Status.Enabled) {
+                lyricCompatibility.initialize(context)
+                val enabled by lyricCompatibility.enabled.collectAsState()
+                MeloXIosListRow(
+                    title = "用插件读取旧${lyricCompatibility.legacy.displayName}记录的歌词",
+                    trailing = {
+                        MeloXGlassToggle(checked = enabled, enabled = !busy,
+                            onCheckedChange = { lyricCompatibility.setEnabled(context, it) })
+                    },
+                    showTopSeparator = true,
+                )
+            }
+            if (manifest.usesLan) PluginLanSettings(manifest, manager, busy)
+            PluginUiEntries(PluginUiSlot.PluginDetails, owner = manifest.sourceId, compact = true)
             plugin.error?.let { error ->
                 MeloXIosListRow(
                     title = "运行状态",
@@ -566,19 +712,19 @@ private fun PluginDetailDialog(
                     ) { Text(if (plugin.status == PluginManager.Status.Enabled) "禁用" else "启用") }
                 }
                 MeloXGlassButton(
-                    onClick = onUninstall,
+                    onClick = { close(onUninstall) },
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
                     style = MeloXGlassButtonStyle.Destructive,
                 ) { Text("卸载插件") }
             }
-            PluginAccounts(manifest, manager)
+            PluginAccounts(plugin, manager)
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 12.dp),
         ) {
             MeloXGlassButton(
-                onClick = onDismiss,
+                onClick = { close(onDismiss) },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth(),
                 style = MeloXGlassButtonStyle.Bordered,
@@ -606,4 +752,44 @@ private fun PluginDetailSection(
             color = MaterialTheme.colorScheme.onSurface,
         )
     }
+}
+
+
+@Composable
+internal fun PluginLanSettings(manifest: PluginManifest, manager: PluginManager, busy: Boolean) {
+    val context = LocalContext.current
+    val lan = remember(context, manifest) { PluginLan(context, manifest) }
+    var saved by remember(lan) { mutableStateOf(lan.origin()?.toString().orEmpty()) }
+    var address by remember(lan) { mutableStateOf(saved) }
+    var saving by remember(lan) { mutableStateOf(false) }
+    var error by remember(lan) { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+    OutlinedTextField(address, { address = it.take(256) }, label = { Text("NAS 地址") },
+        placeholder = { Text("http://192.168.1.10:5666") }, enabled = !busy && !saving, singleLine = true)
+    Text("仅授权此插件连接所填地址。使用 HTTP 时会话通过局域网明文传输。")
+    fun save(value: String?) {
+        saving = true
+        error = null
+        scope.launch {
+            try {
+                saved = withContext(Dispatchers.IO) {
+                    manager.changeAccount(manifest.sourceId, manifest) { lan.save(value) }
+                    lan.origin()?.toString().orEmpty()
+                }
+                address = saved
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                error = if (value != null && runCatching { PluginLan.parse(value) }.isFailure)
+                    "请输入带 http:// 或 https:// 的私网 IPv4 地址和端口" else PluginErrors.describe(failure)
+            } finally {
+                saving = false
+            }
+        }
+    }
+    Row {
+        TextButton(onClick = { save(address) }, enabled = !busy && !saving && address.isNotBlank() && address != saved) { Text("授权连接") }
+        TextButton(onClick = { save(null) }, enabled = !busy && !saving && saved.isNotEmpty()) { Text("撤销授权") }
+    }
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
 }

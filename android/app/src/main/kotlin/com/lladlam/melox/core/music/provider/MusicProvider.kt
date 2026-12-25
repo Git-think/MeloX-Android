@@ -27,9 +27,18 @@ enum class MusicCapability {
     Library,
     Playlists,
     PlaylistWrite,
+    PlaylistCreate,
+    PlaylistRename,
+    PlaylistDelete,
+    PlaylistRemoveMember,
+    PlaylistReorder,
+    /** 收藏/订阅第三方歌单（订阅或取消订阅）。区别于 [Favorites]（单曲收藏）。 */
+    PlaylistSubscribe,
     Albums,
     Artists,
     Favorites,
+    LibraryHistory,
+    SubscriptionStatus,
     Comments,
     HomeRecommendations,
     DailyRecommendations,
@@ -45,6 +54,8 @@ enum class MusicCapability {
     Download,
     /** Resolves a track owned by another source; only granted to explicitly declared plugins. */
     Resolver,
+    /** The source can expose an existing device media index. This flag grants no OS permission. */
+    IndexedLocalLibrary,
 }
 
 /**
@@ -70,6 +81,10 @@ interface SearchCapability {
         pageSize: Int = 30,
     ): MusicPage<MusicTrack>
 }
+
+/** Reads the first track page from the already selected provider, retaining the catalog order and identity. */
+internal suspend fun MusicProvider.searchFirstTrackPage(query: String, pageSize: Int): List<MusicTrack> =
+    (this as? SearchCapability)?.searchSongs(query, page = 1, pageSize = pageSize)?.items.orEmpty()
 
 /** Optional richer search surface. Providers only implement types their API actually exposes. */
 interface CatalogSearchCapability {
@@ -103,7 +118,7 @@ interface PlaybackCapability {
     ): PlaybackResolution
 }
 
-/** Provider-native download resolution. This is deliberately separate from playback fallback. */
+/** Optional dedicated resolution for downloads. The host can also save a full progressive playback response. */
 interface DownloadCapability {
     suspend fun resolveDownload(
         track: MusicTrack,
@@ -165,10 +180,50 @@ interface PlaylistWriteCapability {
     )
 }
 
-/** Optional full playlist mutation surface for providers with native sync APIs. */
-interface PlaylistSyncCapability {
+/** Optional creation of a playlist in the current account. */
+interface PlaylistCreateCapability {
     suspend fun createPlaylist(name: String): MusicPlaylistSummary
+}
+
+/** Optional renaming of an editable playlist. */
+interface PlaylistRenameCapability {
     suspend fun renamePlaylist(playlist: MusicPlaylistSummary, name: String)
+}
+
+interface PlaylistRemoveMemberCapability {
+    val allowsUniqueTrackRemovalWithoutMembers: Boolean get() = false
+    suspend fun removePlaylistMember(playlist: MusicPlaylistSummary, memberId: String)
+}
+
+interface PlaylistReorderCapability {
+    /** Only for legacy lists whose original API has no member IDs. Never retry a dispatched move. */
+    val allowsTrackReorderWithoutMembers: Boolean get() = false
+    suspend fun movePlaylistMember(playlist: MusicPlaylistSummary, memberId: String, anchorId: String, before: Boolean)
+}
+
+interface PlaylistDeleteCapability {
+    suspend fun deletePlaylist(playlist: MusicPlaylistSummary)
+}
+
+/**
+ * Optional subscribe/unsubscribe for a third-party playlist ("收藏歌单").
+ *
+ * Providers only implement this when the platform exposes a real authenticated
+ * write API with unambiguous semantics (e.g. Spotify followers, Apple Music
+ * library playlists, YouTube Music "save to library"). The UI shows the save
+ * toggle on the playlist detail page only when this capability is present and
+ * the saved state has actually been resolved ([isPlaylistSubscribed] returned).
+ */
+interface PlaylistSubscribeCapability {
+    /** Whether the current account has saved/subscribed this playlist. */
+    suspend fun isPlaylistSubscribed(playlist: MusicPlaylistSummary): Boolean
+
+    /** Save (true) or unsave (false) this playlist for the current account. */
+    suspend fun setPlaylistSubscribed(playlist: MusicPlaylistSummary, subscribed: Boolean)
+}
+
+/** Full playlist mutation surface for providers with native sync APIs. */
+interface PlaylistSyncCapability : PlaylistCreateCapability, PlaylistRenameCapability {
     suspend fun removeTrackFromPlaylist(track: MusicTrack, playlist: MusicPlaylistSummary)
     suspend fun reorderPlaylistTrack(playlist: MusicPlaylistSummary, track: MusicTrack, newIndex: Int)
 
@@ -201,10 +256,42 @@ interface UserLibraryCapability {
 }
 
 /**
+ * Extended profile-card data for the provider-aware account center.
+ *
+ * Every field except [id]/[nickname] is optional on purpose: providers expose
+ * different amounts of public data (Bilibili has level/followers, QQ Music only
+ * nickname/avatar, Apple Music nothing). The UI hides empty rows instead of
+ * inventing zeros.
+ */
+data class ProviderAccountProfile(
+    val id: String,
+    val nickname: String,
+    val avatarUrl: String? = null,
+    val signature: String? = null,
+    val backgroundUrl: String? = null,
+    val level: Int? = null,
+    val listenSongs: Int? = null,
+    val follows: Int? = null,
+    val followers: Int? = null,
+    val playlistCount: Int? = null,
+)
+
+/**
+ * Optional richer account surface. Kept separate from [UserLibraryCapability]
+ * so a provider can list playlists without a profile card.
+ */
+interface AccountProfileCapability {
+    suspend fun accountProfile(): ProviderAccountProfile?
+}
+
+/**
  * Saved albums and followed artists. Separate from [UserLibraryCapability]
  * because a provider can list playlists without exposing either collection.
  */
 interface LibraryCollectionCapability {
+    /** Legacy implementations continue to offer both collections unless they explicitly opt out. */
+    val offersSavedAlbums: Boolean get() = true
+    val offersFollowedArtists: Boolean get() = true
     suspend fun savedAlbums(page: Int = 1, pageSize: Int = 50): MusicPage<MusicAlbumSummary>
     suspend fun followedArtists(page: Int = 1, pageSize: Int = 50): MusicPage<MusicArtistSummary>
 }
@@ -221,6 +308,16 @@ interface PlaylistCapability {
         page: Int = 1,
         pageSize: Int = 100,
     ): MusicPlaylistDetail
+}
+
+/** For libraries where every page of a collection must use the same session and transport. */
+interface ScopedPlaylistCollectionCapability : PlaylistCapability {
+    suspend fun playlistCollection(playlist: MusicPlaylistSummary, pageSize: Int): MusicPlaylistDetail
+}
+
+/** Providers that offer a browsable playlist catalog in addition to details. */
+interface PlaylistCatalogCapability : PlaylistCapability {
+    suspend fun playlists(page: Int = 1, pageSize: Int = 30): MusicPage<MusicPlaylistSummary>
 }
 
 /** Rankings are not forced into playlist semantics even if a provider implements them similarly. */
@@ -248,27 +345,51 @@ interface ArtistCapability {
     ): MusicArtistDetail
 }
 
+/** Old catalog details whose track pages must stay on the same library and transport. */
+interface ScopedCatalogTrackCollectionCapability : AlbumCapability, ArtistCapability {
+    suspend fun albumCollection(album: MusicAlbumSummary, pageSize: Int): MusicAlbumDetail
+    suspend fun artistCollection(artist: MusicArtistSummary, pageSize: Int): MusicArtistDetail
+}
+
 /** Small registry used by repositories and the provider-aware UI layer. */
 class MusicProviderRegistry(
     providers: Iterable<MusicProvider>,
     private val dynamic: DynamicMusicProviders = DynamicMusicProviders(),
     private val awaitDynamicReady: () -> Unit = {},
+    private val playbackCacheScopes: Map<SourceId, () -> PlaybackCacheScope> = emptyMap(),
+    factories: Map<MusicSource, () -> MusicProvider> = emptyMap(),
 ) {
-    private val providersBySource = providers.associateBy(MusicProvider::source)
-
-    init {
-        require(providersBySource.isNotEmpty()) { "at least one music provider is required" }
-        require(providersBySource.size == providers.count()) { "duplicate music provider source" }
+    private val providersBySource = buildMap<SourceId, Lazy<MusicProvider>> {
+        for (provider in providers) {
+            val id = provider.sourceId
+            require(id.builtIn != null) { "static provider needs a built-in source id" }
+            require(put(id, lazyOf(provider)) == null) { "duplicate music provider source: ${id.value}" }
+        }
+        for ((source, factory) in factories) {
+            val id = SourceId.fromBuiltIn(source)
+            require(id !in this) { "duplicate music provider source: ${id.value}" }
+            put(id, lazy {
+                factory().also { require(it.sourceId == id) { "provider identity mismatch: ${id.value}" } }
+            })
+        }
     }
 
     val providers: List<MusicProvider>
-        get() = providersBySource.values.toList()
+        get() = providersBySource.values.map { it.value }
 
-    operator fun get(source: MusicSource): MusicProvider? = providersBySource[source]
+    /** The caller supplies its own legacy identity. Do not instantiate an excluded provider or
+     * promote dynamic sources into legacy cross-source matching without explicitly selecting one. */
+    internal fun compatibilityAlternatives(excluded: MusicSource): List<MusicProvider> =
+        providersBySource.filterKeys { it.builtIn != excluded }.values.map { it.value }
+
+    operator fun get(source: MusicSource): MusicProvider? = get(SourceId.fromBuiltIn(source))
 
     /** Unknown identities are unavailable, never mapped to a default provider. */
-    operator fun get(source: SourceId): MusicProvider? = source.builtIn?.let(providersBySource::get)
-        ?: dynamic[source]
+    operator fun get(source: SourceId): MusicProvider? = providersBySource[source]?.value ?: dynamic[source]
+
+    internal fun providerLifetimes() = dynamic.providerLifetimes()
+
+    fun playbackCacheKey(source: SourceId): String = playbackCacheScopes[source]?.invoke()?.key.orEmpty()
 
     val generation: Long get() = dynamic.generation
     val changes: StateFlow<Long> get() = dynamic.changes
@@ -286,7 +407,10 @@ class MusicProviderRegistry(
     fun enabledDynamicProviders(): List<MusicProvider> = dynamic.enabledProviders()
 
     fun require(source: MusicSource): MusicProvider =
-        providersBySource[source] ?: error("Music provider ${source.storageValue} is not registered")
+        require(SourceId.fromBuiltIn(source))
+
+    fun require(source: SourceId): MusicProvider =
+        get(source) ?: error("Music provider ${source.value} is not registered")
 }
 
 /** Shared by the UI and playback registries; no provider is persisted here. */
@@ -302,6 +426,21 @@ class DynamicMusicProviders {
 
     operator fun get(source: SourceId): MusicProvider? = entries[source]?.takeIf { it.enabled }?.provider
 
+    internal class ProviderLifetimes(
+        private val generation: Long,
+        private val entry: (SourceId) -> Any?,
+    ) {
+        fun unchanged(source: SourceId, newer: ProviderLifetimes): Boolean =
+            if (source.builtIn != null) generation == newer.generation else entry(source) === newer.entry(source)
+    }
+
+    internal fun providerLifetimes() = synchronized(lock) {
+        val snapshot = entries
+        // A built-in can delegate to a legacy plugin. Without a per-route lease,
+        // conservatively invalidate its result on any dynamic registry change.
+        ProviderLifetimes(generation) { source -> snapshot[source] }
+    }
+
     /** Atomically swaps an already enabled provider without a transient missing-source window. */
     fun replace(provider: MusicProvider) = synchronized(lock) {
         validate(provider)
@@ -314,21 +453,40 @@ class DynamicMusicProviders {
     private fun validate(provider: MusicProvider) {
         val id = provider.sourceId
         require(id.value.startsWith("plugin:") && id.builtIn == null) { "dynamic provider needs a plugin source id" }
-        require(MusicCapability.Search !in provider.capabilities || provider is SearchCapability) { "missing search capability" }
-        require(MusicCapability.Playback !in provider.capabilities || provider is PlaybackCapability) { "missing playback capability" }
-        require(MusicCapability.Lyrics !in provider.capabilities || provider is LyricsCapability) { "missing lyrics capability" }
-        require(MusicCapability.Resolver !in provider.capabilities || provider is FallbackPlaybackCapability) { "missing resolver capability" }
+        for (capability in provider.capabilities) {
+            val implemented = when (capability) {
+                MusicCapability.Search -> provider is SearchCapability
+                MusicCapability.Playback -> provider is PlaybackCapability
+                MusicCapability.Download -> provider is DownloadCapability
+                MusicCapability.Playlists -> provider is PlaylistCapability
+                MusicCapability.Albums -> provider is AlbumCapability
+                MusicCapability.Artists -> provider is ArtistCapability
+                MusicCapability.Rankings -> provider is RankingCapability
+                MusicCapability.HomeRecommendations -> provider is HomeFeedCapability
+                MusicCapability.Library -> provider is UserLibraryCapability
+                MusicCapability.LibraryHistory -> provider is LibraryHistoryCapability
+                MusicCapability.SubscriptionStatus -> provider is SubscriptionStatusCapability
+                MusicCapability.Comments -> provider is CommunityCapability
+                MusicCapability.DailyRecommendations, MusicCapability.PrivateFm, MusicCapability.HeartMode -> provider is RecommendationCapability
+                MusicCapability.Favorites -> provider is FavoriteCapability
+                MusicCapability.Lyrics -> provider is LyricsCapability
+                MusicCapability.Resolver -> provider is FallbackPlaybackCapability
+                MusicCapability.PlaylistWrite -> provider is PlaylistWriteCapability
+                MusicCapability.PlaylistCreate -> provider is PlaylistCreateCapability
+                MusicCapability.PlaylistRename -> provider is PlaylistRenameCapability
+                MusicCapability.PlaylistDelete -> provider is PlaylistDeleteCapability
+                MusicCapability.PlaylistRemoveMember -> provider is PlaylistRemoveMemberCapability
+                MusicCapability.PlaylistReorder -> provider is PlaylistReorderCapability
+                else -> true
+            }
+            require(implemented) { "missing $capability capability" }
+        }
     }
 
-    /** Register only an unused plugin identity; replacement requires explicit unregister. */
+    /** Register an unused plugin identity. */
     fun register(provider: MusicProvider, enabled: Boolean = true) = synchronized(lock) {
         validate(provider)
         val id = provider.sourceId
-        require(id.value.startsWith("plugin:") && id.builtIn == null) { "dynamic provider needs a plugin source id" }
-        require(MusicCapability.Search !in provider.capabilities || provider is SearchCapability) { "missing search capability" }
-        require(MusicCapability.Playback !in provider.capabilities || provider is PlaybackCapability) { "missing playback capability" }
-        require(MusicCapability.Lyrics !in provider.capabilities || provider is LyricsCapability) { "missing lyrics capability" }
-        require(MusicCapability.Resolver !in provider.capabilities || provider is FallbackPlaybackCapability) { "missing resolver capability" }
         require(id !in entries) { "duplicate dynamic provider source: ${id.value}" }
         entries = entries + (id to Entry(provider, enabled))
         generation++

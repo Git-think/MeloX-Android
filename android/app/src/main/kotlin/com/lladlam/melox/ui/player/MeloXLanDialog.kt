@@ -49,7 +49,7 @@ import com.lladlam.melox.lan.MeloXLanRuntime
 import com.lladlam.melox.lan.MeloXLanTrack
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassTextField
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -189,8 +189,7 @@ internal fun MeloXLanDialog(
         onDismiss()
     }
 
-    MeloXGlassDialog(visible = visible, onDismiss = { dismiss() }) {
-        Text(stringResource(R.string.lan_nearby), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+    MeloXAlertDialog(visible = visible, onDismiss = { dismiss() }, title = stringResource(R.string.lan_nearby)) { close ->
         Text(
             stringResource(
                 R.string.lan_local_summary,
@@ -221,7 +220,7 @@ internal fun MeloXLanDialog(
                 MeloXGlassTextField(
                     value = pin,
                     onValueChange = { value -> pin = value.filter(Char::isDigit).take(4) },
-                    placeholder = { Text(stringResource(R.string.lan_pin_hint_short)) },
+                    placeholder = stringResource(R.string.lan_pin_hint_short),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                 )
                 Row(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -476,7 +475,7 @@ internal fun MeloXLanDialog(
                 shape = MeloXShapes.capsule,
             ) { Text(stringResource(if (scanning) R.string.lan_scanning else R.string.lan_scan), fontSize = 13.sp) }
             MeloXGlassButton(
-                onClick = { dismiss() },
+                onClick = { close(::dismiss) },
                 modifier = Modifier.width(92.dp),
                 style = MeloXGlassButtonStyle.BorderedProminent,
                 shape = MeloXShapes.capsule,

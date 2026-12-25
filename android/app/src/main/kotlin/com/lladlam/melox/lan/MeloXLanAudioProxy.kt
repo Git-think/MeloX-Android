@@ -11,9 +11,9 @@ import com.lladlam.melox.core.network.NeteaseSearchClient
 import com.lladlam.melox.core.network.readBoundedLineResult
 import java.io.BufferedReader
 import java.io.DataOutputStream
-import java.io.File
+import java.io.InputStream
+import java.io.EOFException
 import java.io.InputStreamReader
-import java.io.RandomAccessFile
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -197,10 +197,13 @@ internal class MeloXLanAudioProxy(
                             line.substring(separator + 1).trim()
                     }
                 }
-                val local = downloads.localAudioFile(songId)
-                if (local != null) {
-                    serveFile(socket, local, headers["range"])
+                val record = downloads.recordFor(songId)
+                val local = downloads.localPlaybackUri(songId)
+                val stream = local?.let { runCatching { app.contentResolver.openInputStream(it) }.getOrNull() }
+                if (record != null && stream != null) {
+                    stream.use { serveDownload(socket, it, record.fileName, record.byteCount, headers["range"]) }
                 } else {
+                    stream?.close()
                     serveRemote(socket, songId, headers["range"])
                 }
             } catch (error: Exception) {
@@ -210,19 +213,25 @@ internal class MeloXLanAudioProxy(
         }
     }
 
-    private fun serveFile(socket: Socket, file: File, rangeHeader: String?) {
-        val contentType = when (file.extension.lowercase()) {
+    private fun serveDownload(socket: Socket, input: InputStream, fileName: String, total: Long, rangeHeader: String?) {
+        val contentType = when (fileName.substringAfterLast('.').lowercase()) {
             "flac" -> "audio/flac"
             "m4a", "aac" -> "audio/mp4"
             "ogg", "opus" -> "audio/ogg"
             "wav" -> "audio/wav"
             else -> "audio/mpeg"
         }
-        val total = file.length()
         val range = parseRange(rangeHeader, total)
         val start = range?.first ?: 0L
         val end = range?.second ?: (total - 1L)
         val length = (end - start + 1L).coerceAtLeast(0L)
+        var offset = start
+        while (offset > 0) {
+            val skipped = input.skip(offset)
+            if (skipped > 0) offset -= skipped
+            else if (input.read() == -1) throw EOFException()
+            else offset--
+        }
         val output = DataOutputStream(socket.getOutputStream())
         val status = if (range != null) "206 Partial Content" else "200 OK"
         output.write("HTTP/1.1 $status\r\n".toByteArray())
@@ -231,16 +240,13 @@ internal class MeloXLanAudioProxy(
         output.write("Content-Length: $length\r\n".toByteArray())
         if (range != null) output.write("Content-Range: bytes $start-$end/$total\r\n".toByteArray())
         output.write("Connection: close\r\n\r\n".toByteArray())
-        RandomAccessFile(file, "r").use { input ->
-            input.seek(start)
-            val buffer = ByteArray(64 * 1024)
-            var remaining = length
-            while (remaining > 0L) {
-                val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
-                if (read <= 0) break
-                output.write(buffer, 0, read)
-                remaining -= read
-            }
+        val buffer = ByteArray(64 * 1024)
+        var remaining = length
+        while (remaining > 0L) {
+            val read = input.read(buffer, 0, minOf(buffer.size.toLong(), remaining).toInt())
+            if (read <= 0) break
+            output.write(buffer, 0, read)
+            remaining -= read
         }
         output.flush()
     }

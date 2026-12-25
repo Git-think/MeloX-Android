@@ -17,8 +17,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +42,8 @@ import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.ui.glass.MeloXGlassSelectionItem
+import com.lladlam.melox.ui.glass.MeloXGlassSelectionMenu
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
 import com.lladlam.melox.ui.glass.MeloXIosListRow
 import com.lladlam.melox.ui.glass.MeloXSymbol
@@ -53,7 +53,6 @@ import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import androidx.compose.ui.res.stringResource
 
 internal enum class MeloXPlaylistSortMode(val titleRes: Int) {
     Original(R.string.playlist_sort_original),
@@ -81,8 +80,8 @@ internal fun MeloXPlaylistActionsOverlay(
     val context = LocalContext.current
     val app = context.applicationContext
     val scope = rememberCoroutineScope()
-    val client = remember(app) { NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }) }
-    val operations = remember(app) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }) }
+    val client = remember(app) { NeteaseLibraryClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext) }
+    val operations = remember(app) { NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app.applicationContext) }
     val account = remember(app) { NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }) }
     var subscribed by remember(playlist.id, visible) { mutableStateOf<Boolean?>(null) }
     var busy by remember(playlist.id, visible) { mutableStateOf(false) }
@@ -145,24 +144,33 @@ internal fun MeloXPlaylistActionsOverlay(
                     }
                 }
                 PlaylistActionRow(stringResource(R.string.action_refresh), MeloXSymbol.Refresh, true) { onRefresh(); onDismiss() }
-                PlaylistActionRow(stringResource(R.string.playlist_sort, stringResource(sortMode.titleRes)), MeloXSymbol.ArrowDown, true) { sortMenuVisible = true }
+                MeloXGlassSelectionMenu(
+                    expanded = sortMenuVisible,
+                    onExpandedChange = { sortMenuVisible = it },
+                    modifier = Modifier.fillMaxWidth(),
+                    legacyHideAnchor = false,
+                    items = MeloXPlaylistSortMode.entries.map { candidate ->
+                        MeloXGlassSelectionItem(
+                            title = stringResource(candidate.titleRes),
+                            checked = candidate == sortMode,
+                        ) {
+                            onSortModeChanged(candidate)
+                            onDismiss()
+                        }
+                    },
+                ) { openMenu ->
+                    PlaylistActionRow(
+                        stringResource(R.string.playlist_sort, stringResource(sortMode.titleRes)),
+                        MeloXSymbol.ArrowDown,
+                        true,
+                        onClick = openMenu,
+                    )
+                }
             }
             if (busy) Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(18.dp), color = MaterialTheme.colorScheme.primary, strokeWidth = 2.dp)
                 Spacer(Modifier.size(10.dp))
                 Text(stringResource(R.string.playlist_working), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .6f))
-            }
-            DropdownMenu(expanded = sortMenuVisible, onDismissRequest = { sortMenuVisible = false }) {
-                MeloXPlaylistSortMode.entries.forEach { candidate ->
-                    DropdownMenuItem(
-                        text = { Text(stringResource(candidate.titleRes)) },
-                        onClick = {
-                            onSortModeChanged(candidate)
-                            sortMenuVisible = false
-                            onDismiss()
-                        },
-                    )
-                }
             }
         }
     }

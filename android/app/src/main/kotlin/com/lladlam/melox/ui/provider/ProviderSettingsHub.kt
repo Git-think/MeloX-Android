@@ -33,6 +33,7 @@ import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.provider.MusicProviderSelectionStore
+import com.lladlam.melox.core.provider.netease.neteaseManagementAccount
 import com.lladlam.melox.core.music.provider.ProviderAccountManager
 import com.lladlam.melox.core.provider.kugou.KugouLiteProvider
 import com.lladlam.melox.core.provider.kugou.KugouSessionStore
@@ -44,7 +45,7 @@ import com.lladlam.melox.ui.account.BilibiliLoginScreen
 import com.lladlam.melox.ui.account.SpotifyLoginScreen
 import com.lladlam.melox.ui.account.YouTubeLoginScreen
 import com.lladlam.melox.ui.glass.meloXContentSurface
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
 import com.lladlam.melox.ui.glass.MeloXGlassSheet
@@ -82,7 +83,7 @@ fun ProviderSettingsHub(
 ) {
     val context = LocalContext.current
     val accountManager = remember(neteaseSession) {
-        ProviderAccountManager(context, neteaseSessionStore = neteaseSession)
+        ProviderAccountManager(context, neteaseManagementAccount(context, neteaseSession))
     }
 
     var showServiceDialog by remember { mutableStateOf(false) }
@@ -387,11 +388,11 @@ fun ProviderSettingsHub(
             ProviderAccountAction.Logout -> stringResource(R.string.provider_logout_body)
             ProviderAccountAction.SwitchAccount -> stringResource(R.string.provider_switch_body)
         }
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { pendingAccountAction = null },
-        ) {
-            Text(actionTitle, style = MaterialTheme.typography.titleLarge)
+            title = actionTitle,
+        ) { close ->
             Text(
                 actionBody,
                 modifier = Modifier.padding(top = 8.dp),
@@ -402,32 +403,34 @@ fun ProviderSettingsHub(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MeloXGlassButton(
-                    onClick = { pendingAccountAction = null },
+                    onClick = { close { pendingAccountAction = null } },
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text(stringResource(R.string.action_cancel)) }
                 MeloXGlassButton(
                     onClick = {
-                        when (pending.action) {
-                            ProviderAccountAction.Logout -> accountManager.logout(pending.source)
-                            ProviderAccountAction.SwitchAccount -> accountManager.prepareAccountSwitch(pending.source)
-                        }
-                        loginRevision += 1
-                        pendingAccountAction = null
-                        if (pending.action == ProviderAccountAction.SwitchAccount) {
-                            when (pending.source) {
-                                MusicSource.Netease -> onNeteaseLogin()
-                                MusicSource.QQMusic -> showQQLogin = true
-                                MusicSource.Qishui -> showQishuiLogin = true
-                                MusicSource.Kugou -> Unit
-                                MusicSource.KugouLite -> showKugouLiteLogin = true
-                                MusicSource.Kuwo -> showKuwoLogin = true
-                                MusicSource.AppleMusic -> showAppleMusicLogin = true
-                                MusicSource.Bilibili -> showBilibiliLogin = true
-                                MusicSource.Spotify -> showSpotifyLogin = true
-                                MusicSource.YouTubeMusic -> showYouTubeLogin = true
-                                MusicSource.Jellyfin -> Unit
-                                MusicSource.Local -> Unit
+                        close {
+                            when (pending.action) {
+                                ProviderAccountAction.Logout -> accountManager.logout(pending.source)
+                                ProviderAccountAction.SwitchAccount -> accountManager.prepareAccountSwitch(pending.source)
+                            }
+                            loginRevision += 1
+                            pendingAccountAction = null
+                            if (pending.action == ProviderAccountAction.SwitchAccount) {
+                                when (pending.source) {
+                                    MusicSource.Netease -> onNeteaseLogin()
+                                    MusicSource.QQMusic -> showQQLogin = true
+                                    MusicSource.Qishui -> showQishuiLogin = true
+                                    MusicSource.Kugou -> Unit
+                                    MusicSource.KugouLite -> showKugouLiteLogin = true
+                                    MusicSource.Kuwo -> showKuwoLogin = true
+                                    MusicSource.AppleMusic -> showAppleMusicLogin = true
+                                    MusicSource.Bilibili -> showBilibiliLogin = true
+                                    MusicSource.Spotify -> showSpotifyLogin = true
+                                    MusicSource.YouTubeMusic -> showYouTubeLogin = true
+                                    MusicSource.Jellyfin -> Unit
+                                    MusicSource.Local -> Unit
+                                }
                             }
                         }
                     },
@@ -442,56 +445,54 @@ fun ProviderSettingsHub(
         }
     }
 
-    if (showLiteVipClaim) {
-        MeloXGlassDialog(visible = true, onDismiss = { showLiteVipClaim = false }) {
-            Text(stringResource(R.string.provider_kugou_lite_daily_vip), style = MaterialTheme.typography.titleLarge)
-            Text(
-                stringResource(R.string.provider_kugou_lite_daily_vip_body),
-                modifier = Modifier.padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f),
-            )
-            liteVipClaimMessage?.let {
-                Text(it, modifier = Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.primary)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                MeloXGlassButton(
-                    onClick = { showLiteVipClaim = false },
-                    modifier = Modifier.weight(1f),
-                    style = MeloXGlassButtonStyle.Plain,
-                ) { Text(stringResource(R.string.action_cancel)) }
-                MeloXGlassButton(
-                    onClick = {
-                        scope.launch {
-                            val provider = KugouLiteProvider(
-                                sessionProvider = { KugouSessionStore.readLite(context) },
-                                persistAuth = { auth -> KugouSessionStore.updateLiteEntitlements(context, auth = auth) },
-                                persistDfid = { dfid -> KugouSessionStore.updateLiteDfid(context, dfid) },
-                                persistVip = { vip ->
-                                    KugouSessionStore.updateLiteEntitlements(
-                                        context = context,
-                                        vipType = vip.vipType,
-                                        vipExpiresAtEpochSeconds = vip.expiresAtEpochSeconds,
-                                        superVip = vip.superVip,
-                                        vipActive = vip.isVip,
-                                        freeListenEligible = vip.freeListen,
-                                    )
-                                },
-                            )
-                            liteVipClaimMessage = runCatching { provider.claimDailyVip() }
-                                .fold(
-                                    onSuccess = { context.getString(R.string.provider_kugou_lite_daily_vip_done) },
-                                    onFailure = { it.message ?: context.getString(R.string.provider_kugou_lite_daily_vip_failed) },
+    MeloXAlertDialog(visible = showLiteVipClaim, onDismiss = { showLiteVipClaim = false }, title = stringResource(R.string.provider_kugou_lite_daily_vip)) {
+        Text(
+            stringResource(R.string.provider_kugou_lite_daily_vip_body),
+            modifier = Modifier.padding(top = 8.dp),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = .62f),
+        )
+        liteVipClaimMessage?.let {
+            Text(it, modifier = Modifier.padding(top = 10.dp), color = MaterialTheme.colorScheme.primary)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            MeloXGlassButton(
+                onClick = { showLiteVipClaim = false },
+                modifier = Modifier.weight(1f),
+                style = MeloXGlassButtonStyle.Plain,
+            ) { Text(stringResource(R.string.action_cancel)) }
+            MeloXGlassButton(
+                onClick = {
+                    scope.launch {
+                        val provider = KugouLiteProvider(
+                            context = context,
+                            sessionProvider = { KugouSessionStore.readLite(context) },
+                            persistAuth = { auth -> KugouSessionStore.updateLiteEntitlements(context, auth = auth) },
+                            persistDfid = { dfid -> KugouSessionStore.updateLiteDfid(context, dfid) },
+                            persistVip = { vip ->
+                                KugouSessionStore.updateLiteEntitlements(
+                                    context = context,
+                                    vipType = vip.vipType,
+                                    vipExpiresAtEpochSeconds = vip.expiresAtEpochSeconds,
+                                    superVip = vip.superVip,
+                                    vipActive = vip.isVip,
+                                    freeListenEligible = vip.freeListen,
                                 )
-                            loginRevision += 1
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                    style = MeloXGlassButtonStyle.BorderedProminent,
-                ) { Text(stringResource(R.string.provider_kugou_lite_daily_vip_claim)) }
-            }
+                            },
+                        )
+                        liteVipClaimMessage = runCatching { provider.claimDailyVip() }
+                            .fold(
+                                onSuccess = { context.getString(R.string.provider_kugou_lite_daily_vip_done) },
+                                onFailure = { it.message ?: context.getString(R.string.provider_kugou_lite_daily_vip_failed) },
+                            )
+                        loginRevision += 1
+                    }
+                },
+                modifier = Modifier.weight(1f),
+                style = MeloXGlassButtonStyle.BorderedProminent,
+            ) { Text(stringResource(R.string.provider_kugou_lite_daily_vip_claim)) }
         }
     }
 }

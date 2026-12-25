@@ -37,6 +37,11 @@ if [[ -n "${MELOX_RC_OAUTH_ORIGIN:-}" ]]; then
     printf '%s' "$MELOX_RC_OAUTH_ADMIN" | "$ADB" -s "$serial" shell "run-as '$app' sh -c 'umask 077; cat > cache/plugin-rc-oauth-admin'"
   fi
 fi
+if [[ -n "${MELOX_RC_LOCAL:-}" ]]; then
+  "$ADB" -s "$serial" shell run-as "$app" mkdir -p cache
+  "$ADB" -s "$serial" shell "run-as '$app' sh -c 'cat > cache/plugin-rc-local.melox-plugin'" < "$MELOX_RC_LOCAL"
+  options+=(-e local true)
+fi
 if [[ -n "${MELOX_RC_CATALOG:-}" ]]; then
   [[ "$app" =~ ^[a-zA-Z0-9_.]+$ ]] || { echo "Invalid application ID" >&2; exit 2; }
   "$ADB" -s "$serial" shell run-as "$app" mkdir -p cache

@@ -48,15 +48,18 @@ import com.lladlam.melox.lan.MeloXLanOutputMode
 import com.lladlam.melox.lan.MeloXLanPermissions
 import com.lladlam.melox.lan.MeloXLanRuntime
 import com.lladlam.melox.lan.MeloXLanSession
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXGlassTextField
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXSystemColors
 import com.lladlam.melox.ui.glass.meloXLiquidButton
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
+import io.github.neoruaa.glasmio.glass.GlassSurfaceStyle
+import io.github.neoruaa.glasmio.ui.GlasmioButton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -187,22 +190,21 @@ internal fun MeloXLanOutputPanel(
                 xiaomiDevices.forEach { renderer ->
                     val active = MiPlaySession.device?.id == renderer.id
                     val foreground = if (active) Color.Black else Color.White
-                    Row(
-                        Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(22.dp))
-                            .meloXLiquidButton(shape = RoundedCornerShape(22.dp),
-                                surfaceColor = if (active) Color(0xFFFFFDEB) else Color.Black.copy(alpha = .40f))
-                            .semantics { selected = active }
-                            .clickable(enabled = MiPlaySession.ready && !MiPlaySession.busy && !MeloXLanSession.busy && !DlnaSession.busy, role = Role.Button) {
-                                scope.launch { if (MiPlaySession.cast(renderer)) onDismiss() }
-                            }.padding(horizontal = 18.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) MeloXSystemColors.Red else foreground)
-                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                            Text(renderer.name, color = foreground, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(renderer.room.ifBlank { "MiPlay" }, color = foreground.copy(alpha = .55f), fontSize = 10.sp)
-                        }
-                    }
+                    GlasmioButton(
+                        onClick = { scope.launch { if (MiPlaySession.cast(renderer)) onDismiss() } },
+                        enabled = MiPlaySession.ready && !MiPlaySession.busy && !MeloXLanSession.busy && !DlnaSession.busy,
+                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { selected = active },
+                        style = GlassSurfaceStyle.Navigation,
+                        emphasis = if (active) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+                        navigationSurfaceColor = if (active) Color(0xFFFFFDEB) else null,
+                        content = {
+                            MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) MeloXSystemColors.Red else foreground)
+                            Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                                Text(renderer.name, color = foreground, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(renderer.room.ifBlank { "MiPlay" }, color = foreground.copy(alpha = .55f), fontSize = 10.sp)
+                            }
+                        },
+                    )
                 }
                 if (xiaomiDevices.isEmpty()) Text(stringResource(R.string.miplay_searching),
                     color = Color.White.copy(alpha = .45f), fontSize = 11.sp)
@@ -251,33 +253,30 @@ internal fun MeloXLanOutputPanel(
                 Spacer(Modifier.height(8.dp))
                 val active = peer?.deviceId == device.deviceId && mode != MeloXLanOutputMode.Local
                 val foreground = if (active) Color.Black else Color.White
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(22.dp))
-                        .meloXLiquidButton(
-                            shape = RoundedCornerShape(22.dp),
-                            surfaceColor = if (active) Color(0xFFFFFDEB) else Color.Black.copy(alpha = .40f),
-                        )
-                        .semantics { selected = active }
-                        .clickable(enabled = !MeloXLanSession.busy, role = Role.Button) {
-                            if (MeloXLanSession.connections.any { it.device.deviceId == device.deviceId && it.isConnected }) {
-                                startAction(R.string.lan_cast_failed) {
-                                    MeloXLanSession.connect(context, device, null)
-                                    MeloXLanSession.mode == MeloXLanOutputMode.Cast || MeloXLanSession.cast(context)
-                                }
-                            } else connect(device)
+                GlasmioButton(
+                    onClick = {
+                        if (MeloXLanSession.connections.any { it.device.deviceId == device.deviceId && it.isConnected }) {
+                            startAction(R.string.lan_cast_failed) {
+                                MeloXLanSession.connect(context, device, null)
+                                MeloXLanSession.mode == MeloXLanOutputMode.Cast || MeloXLanSession.cast(context)
+                            }
+                        } else connect(device)
+                    },
+                    enabled = !MeloXLanSession.busy,
+                    modifier = Modifier.fillMaxWidth().semantics { selected = active },
+                    emphasis = if (active) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+                    navigationSurfaceColor = if (active) Color(0xFFFFFDEB) else null,
+                    content = {
+                        MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) Color(0xFF4786FF) else foreground)
+                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                            Text(device.name, color = foreground, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(
+                                "${device.address}:${device.port}" + if (peer?.deviceId == device.deviceId) " · ${stringResource(R.string.lan_connected)}" else "",
+                                color = foreground.copy(alpha = .55f), fontSize = 10.sp,
+                            )
                         }
-                        .padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) Color(0xFF4786FF) else foreground)
-                    Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                        Text(device.name, color = foreground, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            "${device.address}:${device.port}" + if (peer?.deviceId == device.deviceId) " · ${stringResource(R.string.lan_connected)}" else "",
-                            color = foreground.copy(alpha = .55f), fontSize = 10.sp,
-                        )
-                    }
-                }
+                    },
+                )
             }
             Text(
                 stringResource(R.string.dlna_devices), color = Color.White.copy(alpha = .60f),
@@ -287,25 +286,21 @@ internal fun MeloXLanOutputPanel(
             dlnaDevices.forEach { renderer ->
                 val active = DlnaSession.device?.id == renderer.id
                 val foreground = if (active) Color.Black else Color.White
-                Row(
-                    Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(22.dp))
-                        .meloXLiquidButton(shape = RoundedCornerShape(22.dp),
-                            surfaceColor = if (active) Color(0xFFFFFDEB) else Color.Black.copy(alpha = .40f))
-                        .semantics { selected = active }
-                        .clickable(enabled = !DlnaSession.busy && !MeloXLanSession.busy && !MiPlaySession.busy, role = Role.Button) {
-                            scope.launch {
-                                if (active || DlnaSession.cast(context, renderer)) onDismiss()
-                            }
-                        }.padding(horizontal = 18.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) MeloXSystemColors.Red else foreground)
-                    Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                        Text(renderer.name, color = foreground, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(listOf(renderer.manufacturer, renderer.model).filter { it.isNotBlank() }.distinct().joinToString(" · "),
-                            color = foreground.copy(alpha = .55f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+                GlasmioButton(
+                    onClick = { scope.launch { if (active || DlnaSession.cast(context, renderer)) onDismiss() } },
+                    enabled = !DlnaSession.busy && !MeloXLanSession.busy && !MiPlaySession.busy,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { selected = active },
+                    emphasis = if (active) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+                    navigationSurfaceColor = if (active) Color(0xFFFFFDEB) else null,
+                    content = {
+                        MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) MeloXSystemColors.Red else foreground)
+                        Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                            Text(renderer.name, color = foreground, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(listOf(renderer.manufacturer, renderer.model).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                                color = foreground.copy(alpha = .55f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    },
+                )
             }
             if (dlnaDevices.isEmpty()) Text(
                 stringResource(if (scanningDlna) R.string.dlna_searching else R.string.dlna_empty),
@@ -328,13 +323,12 @@ internal fun MeloXLanOutputPanel(
         },
     )
 
-    MeloXGlassDialog(visible = visible && pinTarget != null, onDismiss = { pinTarget = null; pin = "" }) {
-        Text(stringResource(R.string.lan_pin_title), fontWeight = FontWeight.Bold)
+    MeloXAlertDialog(visible = visible && pinTarget != null, onDismiss = { pinTarget = null; pin = "" }, title = stringResource(R.string.lan_pin_title)) {
         Text(stringResource(R.string.lan_pin_hint, pinTarget?.name.orEmpty()), fontSize = 12.sp, modifier = Modifier.padding(vertical = 8.dp))
         MeloXGlassTextField(
             value = pin,
             onValueChange = { pin = it.filter(Char::isDigit).take(4) },
-            placeholder = { Text(stringResource(R.string.lan_pin_hint_short)) },
+            placeholder = stringResource(R.string.lan_pin_hint_short),
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
         )
         Row(Modifier.fillMaxWidth().padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -41,10 +41,20 @@ object MeloXLegacyUiBridge {
         providerPlaylist = playlist,
     )
 
+    /** A host-owned collection is not a plugin playlist even when the active source is a plugin. */
+    internal fun unifiedFavorites(summary: MusicPlaylistSummary): NeteasePlaylistSummary {
+        require(summary.id == com.lladlam.melox.core.music.model.MusicResourceId(
+            com.lladlam.melox.core.music.model.MusicSource.Local, MeloXUnifiedFavorites.PlaylistId,
+        ))
+        return playlist(summary).copy(id = MeloXUnifiedFavorites.LegacyPlaylistId, isMeloXLocal = true)
+    }
+
     fun playlistDetail(detail: MusicPlaylistDetail): NeteasePlaylistDetail =
         NeteasePlaylistDetail(
             summary = playlist(detail.summary),
-            songs = detail.tracks.map(::track),
+            songs = detail.tracks.mapIndexed { index, song ->
+                track(song).copy(playlistMemberId = detail.memberIds?.getOrNull(index))
+            },
         )
 
     fun library(playlists: List<MusicPlaylistSummary>): NeteaseLibrarySnapshot =

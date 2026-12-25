@@ -1,6 +1,7 @@
 package com.lladlam.melox.core.music
 
 import com.lladlam.melox.core.music.model.MusicArtistRef
+import com.lladlam.melox.core.music.model.MusicPlaylistDetail
 import com.lladlam.melox.core.music.model.MusicPlaylistSummary
 import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
@@ -67,4 +68,16 @@ class MeloXLegacyUiBridgeTest {
         assertTrue(snapshot.recentSongs.isEmpty())
         assertEquals(null, snapshot.likedPlaylistId)
     }
+
+    @Test
+    fun duplicateTracksKeepDistinctPlaylistMembersAndTheSamePlaybackId() {
+        val playlist = MusicPlaylistSummary(MusicResourceId(MusicSource.Jellyfin, "playlist"), "Playlist")
+        val song = MusicTrack(MusicResourceId(MusicSource.Jellyfin, "audio"), "Track", emptyList())
+        val detail = MusicPlaylistDetail(playlist, listOf(song, song), memberIds = listOf("one", "two"))
+        val rows = MeloXLegacyUiBridge.playlistDetail(detail).songs
+        assertEquals(listOf("one", "two"), rows.map { it.playlistMemberId })
+        assertEquals(rows[0].id, rows[1].id)
+        assertEquals(listOf(song.id, song.id), rows.map { it.providerTrack?.id })
+    }
+
 }

@@ -18,9 +18,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXSystemColors
 
 const val MELOX_CLOUD_CONTROL_MESSAGE =
@@ -32,8 +32,7 @@ fun MeloXCloudControlConsentDialog(
     onAccept: () -> Unit,
 ) {
     var showPolicy by remember { mutableStateOf(false) }
-    MeloXGlassDialog(visible = true, onDismiss = {}) {
-        Text("欢迎使用MeloX！", style = MaterialTheme.typography.titleLarge)
+    MeloXAlertDialog(visible = true, dismissEnabled = false, onDismiss = {}, title = "欢迎使用MeloX！") { close ->
         Text(
             MELOX_CLOUD_CONTROL_MESSAGE,
             modifier = Modifier.padding(top = 9.dp),
@@ -56,12 +55,12 @@ fun MeloXCloudControlConsentDialog(
             horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             MeloXGlassButton(
-                onClick = onReject,
+                onClick = { close(onReject) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.Plain,
             ) { Text("拒绝") }
             MeloXGlassButton(
-                onClick = onAccept,
+                onClick = { close(onAccept) },
                 modifier = Modifier.weight(1f),
                 style = MeloXGlassButtonStyle.BorderedProminent,
             ) { Text("确定") }

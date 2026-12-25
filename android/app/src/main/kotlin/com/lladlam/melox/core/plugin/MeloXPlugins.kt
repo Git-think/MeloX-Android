@@ -36,16 +36,14 @@ object MeloXPlugins {
     }
 
     private fun create(app: Context): PluginManager = PluginManager(
-        PluginPackageStore(app), MeloXMusicProviders.create(app),
+        PluginPackageStore(app), MeloXMusicProviders.pluginsOnly,
         PluginManager.ProviderFactory { plugin ->
             val runtime = PluginRuntime(app, plugin)
             try {
                 val methods = runBlocking(Dispatchers.IO) { JSONArray(runtime.invoke("__validate")) }
                 val available = (0 until methods.length()).map { methods.getString(it) }.toSet()
-                plugin.manifest.capabilities.forEach { capability ->
-                    require(available.containsAll(capability.methods)) { "declared plugin method is missing: ${capability.wireName}" }
-                }
-                PluginManager.LoadedProvider(PluginMusicProvider(plugin.manifest, runtime), runtime)
+                PluginIpcPolicy.requireDeclaredMethods(plugin.manifest, available)
+                PluginManager.LoadedProvider(PluginMusicProvider(plugin.manifest, runtime, plugin.archiveSha256), runtime)
             } catch (error: Throwable) { runtime.close(); throw error }
         },
         readPersistentDiagnostics = { source -> PluginDiagnostics(app, source).lines() },

@@ -62,4 +62,46 @@ class LrcLyricsParserTest {
             document.lines.map { it.translation },
         )
     }
+
+    @Test
+    fun lrcFormattedWordTimelineAnnotationsUseYrcTiming() {
+        val document = NeteaseLyricParser.parse(
+            yrc = "[11850,3240](11850,3240,0)君を見てると\n[35090,2770](35090,2770,0)二人の距離",
+            lrc = "[00:05.44]君を見てると\n[00:33.38]二人の距離",
+            translatedYrc = "[00:11.850]每当看到你\n[00:35.090]两个人的距离",
+            translatedLrc = "[00:05.44]每当看到你\n[00:33.38]两个人的距离",
+            romanizedYrc = "[00:11.850]kimi o miteru to",
+        )
+        val filtered = LyricTranslationPolicy.filterTranslations(document, MeloXLyricPreference.fromSetting("zh-Hans"))
+
+        assertEquals(listOf("每当看到你", "两个人的距离"), filtered.lines.map { it.translation })
+        assertEquals(listOf(11_850L, 35_090L), filtered.lines.map { it.timeMs })
+        assertEquals("kimi o miteru to", filtered.lines.first().romanization)
+        assertTrue(filtered.lines.all { it.syllables.isNotEmpty() })
+    }
+
+    @Test
+    fun exactTranslationsDoNotShiftOntoNearbyCreditsOrPreviousLyrics() {
+        val doc = NeteaseLyricParser.parse(
+            yrc = "",
+            lrc = "[00:06.00]（CV:出演者）】\n[00:07.41]Chatting Now\n[00:07.86]ガチでカシマシ",
+            translatedLrc = "[00:06.00]\n[00:07.41]现在谈谈\n[00:07.86]总是吵闹的",
+        )
+        assertEquals(listOf(null, "现在谈谈", "总是吵闹的"), doc.lines.map { it.translation })
+    }
+
+    @Test
+    fun ordinaryTranslationFillsMissingWordTimelineLineOnly() {
+        val starts = listOf(10_000, 20_000, 25_000, 31_070, 38_660)
+        val originals = listOf("First", "Second", "Third", "At times", "Last")
+        val doc = NeteaseLyricParser.parse(
+            yrc = starts.zip(originals).joinToString("\n") { (ms, text) -> "[$ms,1000]($ms,1000,0)$text" },
+            lrc = "[00:10.00]First\n[00:20.00]Second\n[00:25.00]Third\n[00:30.888]At time\n[00:38.264]Last",
+            translatedYrc = "[00:10.00]第一句\n[00:20.00]第二句\n[00:25.00]第三句\n[00:38.660]末句",
+            translatedLrc = "[00:30.888]有时候\n[00:38.264]不要覆盖",
+        )
+        assertEquals(listOf("第一句", "第二句", "第三句", "有时候", "末句"), doc.lines.map { it.translation })
+        assertEquals(starts.map(Int::toLong), doc.lines.map { it.timeMs })
+    }
+
 }

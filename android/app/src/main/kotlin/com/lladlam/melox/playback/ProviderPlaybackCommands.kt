@@ -19,8 +19,12 @@ import com.lladlam.melox.core.music.model.MusicResourceId
 import com.lladlam.melox.core.music.model.MusicSource
 import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
+import com.lladlam.melox.core.music.model.TrackAvailability
+import com.lladlam.melox.core.music.provider.MusicCapability
+import com.lladlam.melox.core.download.MeloXProviderDownloadStore
 import com.lladlam.melox.core.network.MeloXNetworkAvailability
 import com.lladlam.melox.core.provider.applemusic.AppleMusicSdkBridge
+import com.lladlam.melox.core.recommendation.MeloXHomeRecommendationPool
 import com.lladlam.melox.core.provider.applemusic.AppleMusicSessionStore
 import java.util.concurrent.Executor
 
@@ -33,20 +37,62 @@ object ProviderPlaybackCommands {
         startPositionMs: Long = C.TIME_UNSET,
         onFailure: ((Throwable) -> Unit)? = null,
     ) {
+        playQueueAt(context, tracks, tracks.indexOfFirst { it.id == selectedTrackId }, startPositionMs, onFailure)
+    }
+
+    internal fun playQueueAt(
+        context: Context,
+        tracks: List<MusicTrack>,
+        selectedIndex: Int,
+        startPositionMs: Long = C.TIME_UNSET,
+        onFailure: ((Throwable) -> Unit)? = null,
+    ) {
+        dispatchQueue(context, tracks, selectedIndex, startPositionMs, onFailure)
+    }
+
+    private fun dispatchQueue(
+        context: Context,
+        tracks: List<MusicTrack>,
+        selectedIndex: Int?,
+        startPositionMs: Long,
+        onFailure: ((Throwable) -> Unit)?,
+    ) {
         val appContext = context.applicationContext
         if (tracks.isEmpty()) {
             MeloXPlaybackNotice.show(appContext, MeloXPlaybackNotice.EMPTY_QUEUE)
             return
         }
-        if (tracks.all { it.id.sourceId.builtIn == MusicSource.AppleMusic }) {
+        // 心动模式是网易云队列专属（非网易云源连 ♥ 档都没有，见 MeloXPlayerUi.heartModeAvailable）。
+        // 换到 QQ / 酷狗 / B站 等源播放即视为离开心动队列，档位同步退出。
+        // 部分页面（资料库本地/云端、搜索结果）直接走本入口、不经 PlaybackCommands.playQueue，
+        // 所以这里必须单独清一次（重复调用是幂等的）。
+        MeloXPlaybackModePreferences.exitHeartMode(appContext)
+        val originalSelection = selectedIndex?.let { it.takeIf { index -> index in tracks.indices } ?: 0 }
+        val playableTracks = if (tracks.any { it.id.sourceId.builtIn == null }) {
+            ProviderPlaybackRuntime.initialize(appContext)
+            val registry = ProviderPlaybackRuntime.registryOrNull()
+            val downloads = MeloXProviderDownloadStore.get(appContext)
+            tracks.withIndex().filter { (_, track) ->
+                track.id.sourceId.builtIn != null || downloads.isDownloaded(track.id) ||
+                    (registry?.get(track.id.sourceId)?.supports(MusicCapability.Playback) == true &&
+                        track.availability != TrackAvailability.Unavailable &&
+                        track.availability != TrackAvailability.CopyrightRestricted)
+            }
+        } else tracks.withIndex().toList()
+        val startIndex = if (originalSelection == null) 0 else playableTracks.indexOfFirst { it.index == originalSelection }
+        if (playableTracks.isEmpty() || startIndex < 0) {
+            MeloXPlaybackNotice.show(appContext, MeloXPlaybackNotice.NO_SOURCE)
+            return
+        }
+        MeloXHomeRecommendationPool.appendTracks(playableTracks.map { it.value })
+        if (playableTracks.all { it.value.id.sourceId.builtIn == MusicSource.AppleMusic }) {
             // MusicKit playback bypasses Media3, so Media3-backed lyrics remain
             // unavailable for this hidden source until the backend is unified.
             val session = AppleMusicSessionStore.read(appContext)
-            val startIndex = tracks.indexOfFirst { it.id == selectedTrackId }.coerceAtLeast(0)
             if (AppleMusicSdkBridge.playCatalogQueue(
                     context = appContext,
                     session = session,
-                    catalogIds = tracks.map { it.id.value },
+                    catalogIds = playableTracks.map { it.value.id.value },
                     startIndex = startIndex,
                 )
             ) {
@@ -61,8 +107,7 @@ object ProviderPlaybackCommands {
         val neteaseQuality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
         MusicQualityRuntime.selected = neteaseQuality
         val qualityTier = neteaseQuality.toCommonTier()
-        val startIndex = tracks.indexOfFirst { it.id == selectedTrackId }.coerceAtLeast(0)
-        val items = tracks.mapIndexed { index, track ->
+        val items = playableTracks.map { (index, track) ->
             track.toMediaItem(
                 neteaseQuality = neteaseQuality,
                 qualityTier = qualityTier,
@@ -135,18 +180,7 @@ object ProviderPlaybackCommands {
         onFailure: ((Throwable) -> Unit)? = null,
     ) {
         val queue = if (shuffle) tracks.shuffled() else tracks
-        val first = queue.firstOrNull()
-        if (first == null) {
-            MeloXPlaybackNotice.show(context.applicationContext, MeloXPlaybackNotice.EMPTY_QUEUE)
-            return
-        }
-        playQueue(
-            context = context,
-            tracks = queue,
-            selectedTrackId = first.id,
-            startPositionMs = startPositionMs,
-            onFailure = onFailure,
-        )
+        dispatchQueue(context, queue, selectedIndex = null, startPositionMs, onFailure)
     }
 
     internal fun mediaItemFor(
@@ -198,16 +232,13 @@ object ProviderPlaybackCommands {
 
         val neteaseId = id.value.toLongOrNull()
             ?.takeIf { id.sourceId.builtIn == MusicSource.Netease && it > 0L }
-        val localUri = (providerMetadata as? ProviderTrackMetadata.Local)
-            ?.contentUri?.takeIf(String::isNotBlank)
         return MediaItem.Builder()
             .setMediaId(neteaseId?.toString() ?: PlaybackTrackIdentity.encode(id))
             .setUri(
-                if (localUri != null) {
-                    Uri.parse(localUri)
-                } else if (neteaseId != null) {
+                if (neteaseId != null) {
                     NeteasePlaybackResolver.uriForSong(
                         songId = neteaseId,
+                        entryId = extras.getString(PlaybackCommands.QUEUE_ENTRY_ID_KEY),
                         quality = neteaseQuality,
                         title = title,
                         artist = artistText,
@@ -228,7 +259,8 @@ internal fun MusicQuality.toCommonTier(): AudioQualityTier = when (this) {
     MusicQuality.Lossless -> AudioQualityTier.Lossless
     MusicQuality.HiResolution -> AudioQualityTier.HiResolution
     MusicQuality.HighDefinitionSurround,
-    MusicQuality.ImmersiveSurround -> AudioQualityTier.Immersive
+    MusicQuality.ImmersiveSurround,
+    MusicQuality.Dolby -> AudioQualityTier.Immersive
     MusicQuality.UltraClearMaster -> AudioQualityTier.Master
 }
 

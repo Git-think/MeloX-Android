@@ -2,9 +2,9 @@
 
 [English](README.md)
 
-[![Downloads](https://img.shields.io/github/downloads/lladlam/MeloX-Android/total?label=downloads&color=2ea44f)](https://github.com/lladlam/MeloX-Android/releases)
-[![Release](https://img.shields.io/github/v/release/lladlam/MeloX-Android?display_name=release&label=release&color=ff2d55)](https://github.com/lladlam/MeloX-Android/releases/latest)
-[![Last Commit](https://img.shields.io/github/last-commit/lladlam/MeloX-Android/main?label=last%20commit&color=007aff)](https://github.com/lladlam/MeloX-Android/commits/main)
+[![Downloads](https://img.shields.io/github/downloads/MeloX-Third/MeloX-Android/total?label=downloads&color=2ea44f)](https://github.com/MeloX-Third/MeloX-Android/releases)
+[![Release](https://img.shields.io/github/v/release/MeloX-Third/MeloX-Android?display_name=release&label=release&color=ff2d55)](https://github.com/MeloX-Third/MeloX-Android/releases/latest)
+[![Last Commit](https://img.shields.io/github/last-commit/MeloX-Third/MeloX-Android/main?label=last%20commit&color=007aff)](https://github.com/MeloX-Third/MeloX-Android/commits/main)
 [![QQ群](https://img.shields.io/badge/QQ%E7%BE%A4-MeloX--Android-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/wbhFQxj7mo)
 [![Telegram](https://img.shields.io/badge/Telegram-MeloX--Android-26A5E4?logo=telegram&logoColor=white)](https://t.me/+Eiy42NxIVNUwOWU1)
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
@@ -17,37 +17,48 @@
   使用 Kotlin + Jetpack Compose 构建的弥乐原生 Android 迁移版
 </p>
 
-## 桌面版
+## 实机截图
 
-**Windows** 与 **Linux** 版本已处于最终验证阶段。想使用 Windows 版本的朋友，欢迎 Star 这两个项目：
+截图取自 Xiaomi 2602BRT18C（HyperOS 4.0.5 / Android 17）上运行的 `0.7.5`，界面语言为简体中文。
 
-- [MeloX-Windows](https://github.com/lladlam/MeloX-Windows)
-- [MeloX-Linux](https://github.com/lladlam/MeloX-Linux)
+| 主页 | 资料库 | 设置 |
+|:---:|:---:|:---:|
+| <img src="docs/screenshots/01-home.jpg" width="230" alt="主页"> | <img src="docs/screenshots/02-library.jpg" width="230" alt="资料库"> | <img src="docs/screenshots/03-settings.jpg" width="230" alt="设置"> |
+| 随时间变化的问候大标题、「为你推荐」与「每日推荐」、悬浮迷你播放器、玻璃底部标签栏和右下角搜索键。 | 在线音乐在前、本地音乐（仅下载内容）在后，每一行进入各自的列表页。 | 账号卡片、分组应用设置、页内设置搜索，以及迷你播放器与标签栏。 |
+
+| 歌单详情 | 竖屏歌词 |
+|:---:|:---:|
+| <img src="docs/screenshots/04-playlist-detail.jpg" width="230" alt="歌单详情"> | <img src="docs/screenshots/05-lyrics-portrait.jpg" width="230" alt="竖屏歌词"> |
+| 「我喜欢的音乐」：玻璃返回／分享／更多圆形按钮、曲目数与播放次数、随机与播放按钮，当前曲目以强调色高亮。 | 逐字点亮 + 翻译，相邻行按距离模糊，进度条、协商后的音质标签（Hi-Res）与传输控制键。 |
+
+| 横屏歌词 | 横屏分屏模式 |
+|:---:|:---:|
+| <img src="docs/screenshots/06-lyrics-landscape.jpg" width="430" alt="横屏歌词"> | <img src="docs/screenshots/07-split-screen.jpg" width="430" alt="横屏分屏模式"> |
+| 横屏播放页：左侧封面，右侧放大当前行并显示翻译，远处行按距离模糊。 | 分屏模式下左侧为一级页、右侧为二级页（此图为「通用」设置），导航栏与迷你播放器按设置固定在左下／右下。 |
+
+## 其他平台版本
+
+**Windows** 与 **Linux** 版本已处于最终验证阶段；**Wear OS** 手表版本由 OnlineMo 制作。欢迎 Star 这些项目：
+
+- [MeloX-Windows](https://github.com/MeloX-Third/MeloX-Windows)
+- [MeloX-Linux](https://github.com/MeloX-Third/MeloX-Linux)
+- [MeloX-Watch](https://github.com/OnlineMo/MeloX-Watch)（由 OnlineMo 制作）
 
 > [!IMPORTANT]
 > **弥乐仍处于开发阶段。** 已完成当前 Android 平台范围内的核心功能迁移，并持续以弥乐主线作为行为基准；第三方接口、OEM 协议和不同系统版本仍可能带来兼容性变化。
 
 > 弥乐是非官方开源项目，与网易云音乐、小米、Apple 及其关联公司不存在隶属、合作或授权关系。
 
-## 当前版本：0.7.3
+## 当前版本：0.8.1
 
-`0.7.3`（`versionCode 28`，2026-11-15）修复网易云歌曲库取数上限、歌单写入与收藏同步，统一歌词获取并与系统语言对齐翻译，同时把播放器流光背景迁移到 GPU。
+2026-12-19 · `versionCode 33` · [下载签名 APK](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.1)。Android 7.0 起，提供 `arm64-v8a` 与 `armeabi-v7a`，可覆盖安装同签名正式版。
 
-- 网易云：歌曲详情按服务端 100 首上限分批，不再静默丢歌；歌单写入校验内层结果，失败不再无声（#119）；统一收藏同时写回网易云。
-- 歌词：所有音源统一线路，按语言决定是否显示翻译（不匹配即丢弃），支持跨源合并且逐字优先，QQ 逐字晚到会就地升级逐行歌词。
-- 播放器：流光背景改用 AGSL GPU 渲染并保留/预热已渲染帧，取色复用 Coil 缓存；自动混音可选饱和度与速度增强。
-- 网络、账号与稳定性：更安全的请求重试、按音源隔离 Cookie、局域网每次重连都要求 PIN、插件与下载清理，以及多项播放/通知修复。
-- 新增赞助者：清风与黑糖C（CNY 18）。
+- **歌单迁移**：在设置中把歌单复制到其他已登录的音乐服务。未匹配的歌曲会跳过，原歌单不变。
+- **AutoMix**：保留下一首前奏，根据节拍、乐句和响度调整转场。分析请求标准音质，播放仍按所选音质协商。
+- **播放器**：开合中途可反向拖动，改善队列恢复，修复歌单「更多」闪退。B 站视频封面默认关闭，仅前台播放，可单独限制为非计费网络。
+- **共享歌词**：支持逐行投稿，手动上传前可确认当前版本，也可标记错版或撤回。
 
-- 新增实验性动态插件音源：有界包读取与签名校验、显式权限确认、独立 QuickJS 运行时与账号隔离存储，贯通搜索、播放、歌词、歌单、专辑、歌手、榜单、首页、资料库、收藏、下载与认证等 12 项能力。当前为 RC 工程预览，API 24、完整 UI/OAuth/后台流程与实体真机验收仍未完成，详见 [插件文档](docs/plugin-system/README.md)。
-- 后台页面恢复覆盖首页/发现的歌单与榜单、搜索结果与详情、音乐库子页、播客、下载、云盘、私信和全屏播放器；Activity 被系统销毁重建后仍保留当前页面和已加载内容，每日推荐与热榜第二次打开不再空白。
-- 首页快捷入口改为每页两张半宽卡片，左侧正常留白、右侧保留 44dp 露出并横向磁吸翻页；移除卡片矩形按压高光与矩形阴影。存储设置新增播放缓存上限（256MB～2GB，LRU 清理）。
-- 一起听新增单人模式：房间保持在线但不向对方发送本机指令；QQ 音乐括号歌词可识别为上一句的伴唱（默认关闭）。修复 YouTube Music 登录白屏、汽水音乐扫码登录，并补齐简中/繁中/日文翻译。
-- 「设置 → 测试功能尝鲜」新增可选的实验性 MeloX Rear 副屏伴侣入口；该独立应用来自上游 YTRear，不随本版本分发，上游许可证仍待确认。
-
-- 下载与完整更新日志：[GitHub Releases](https://github.com/lladlam/MeloX-Android/releases/tag/0.7.3)
-- 详细版本记录：[CHANGELOG.md](CHANGELOG.md)
-- 本次版本说明：[docs/releases/0.7.3.md](docs/releases/0.7.3.md)
+[中英文发行说明与 SHA-256](docs/releases/0.8.1.md) · [更新日志](CHANGELOG.md)
 
 > [!WARNING]
 > 第三方音乐源由用户自行导入并依赖外部服务。发布前用于测试的第三方音源均出现接口失效、限流、DNS/证书错误或返回地址不可播放等情况，因此弥乐无法保证任意第三方源可用。若遇到问题，请前往“设置 → 关于”，拉到页面底部导出弥乐全部日志，并发送至 `lladlam114@gmail.com`。日志可能包含账号状态、歌曲信息、请求地址或其他隐私数据，请在发送前自行检查。
@@ -169,7 +180,7 @@ Root 权限不是应用正常运行的必要条件；平台增强功能应尽量
 
 iOS Live Activity / Dynamic Island 已映射为 Android 媒体通知、歌词通知和可选 HyperOS 焦点通知；iOS 画中画歌词已映射为 Android 原生画中画窗口，并保留可拖动悬浮歌词作为替代。Apple Watch、watchOS 和 macOS 专属目标不属于 Android APK 的迁移范围。
 
-Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdrop 实现；具体效果仍受 Android 版本、GPU 与 OEM 合成器能力影响。
+Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdrop 实现；下拉与选择菜单在 Android 12 及以上使用 Glasmio 的锚定液态玻璃菜单，Android 7–11 保留原有应用内弹层回退。具体效果仍受 Android 版本、GPU 与 OEM 合成器能力影响。
 
 ## 技术栈
 
@@ -182,7 +193,7 @@ Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdro
 | 网络请求 | OkHttp |
 | 图片 / 封面加载 | Coil 3 |
 | 异步任务 | Kotlin Coroutines |
-| 玻璃 / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop` |
+| 玻璃 / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop`；Android 12+ 菜单使用 Glasmio |
 | 小米平台增强 | HyperOS Focus Notification 适配层 |
 
 ## iOS → Android 平台映射
@@ -195,12 +206,12 @@ Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdro
 | MPNowPlayingInfoCenter / Remote Commands | MediaSession |
 | Live Activity / Dynamic Island | 标准媒体通知 + 可选 HyperOS 焦点通知 / 超级岛 |
 | SwiftUI Mesh / Flowing Light | Compose Canvas / 动态取色背景 |
-| Apple Liquid Glass | AndroidLiquidGlass Backdrop 折射、模糊与降级实现 |
+| Apple Liquid Glass | AndroidLiquidGlass Backdrop 折射、模糊与降级实现；Android 12+ 菜单使用 Glasmio 锚定形变 |
 
 ## 运行环境
 
-- Android 8.0（API 26）或更高版本；
-- Android SDK 37；
+- Android 7.0（API 24）或更高版本；
+- Android SDK 37.1（platform `android-37.1`）；
 - JDK 17；
 - Gradle 9.5.0；
 - 推荐使用当前版本 Android Studio 打开 `android/` 目录。
@@ -212,7 +223,7 @@ Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdro
 1. 克隆仓库：
 
    ```bash
-   git clone https://github.com/lladlam/MeloX-Android.git
+   git clone https://github.com/MeloX-Third/MeloX-Android.git
    cd MeloX-Android
    ```
 
@@ -222,7 +233,7 @@ Liquid Glass 在 Android 上使用 Kyant0 `AndroidLiquidGlass` 的原生 Backdro
    MeloX-Android/android
    ```
 
-3. 安装 Android SDK 37，并确保使用 JDK 17。
+3. 安装 Android SDK 37.1（platform `android-37.1`），并确保使用 JDK 17。
 
 4. 也可以直接使用 Gradle 构建 Debug APK：
 
@@ -303,7 +314,9 @@ apksigner verify --verbose --print-certs MeloX-Android-0.5.3.apk
 
 Android 版直接依赖 [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass) 的 `backdrop` 组件；`MeloXBackdropComponents.kt` 基于其官方 `LiquidButton` 与 `LiquidBottomTabs` 示例适配，在保留弥乐 iOS 尺寸和布局的前提下提供折射、模糊、按压高光与底栏选中透镜。
 
-SF Pro / SF Symbols 为 Apple Inc. 系统字体，仅用于应用图标字形；正文默认全局使用 Android 系统字体，可选的 MiSans 字体按需从 GitHub Release 下载，不打包进 APK；不属于 GPLv3 范围；授权说明见 [SF-Pro-NOTICE.md](docs/SF-Pro-NOTICE.md)。
+下拉与选择菜单在 Android 12 及以上使用 [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio) 0.1.6（Apache License 2.0）。Glasmio 的 AAR 声明 `minSdk 31`；应用仍保持 `minSdk 24`，Android 7–11 会走原有弹层实现，不会在这些系统上组合或执行 Glasmio。播放器音质选择器保持原实现，不在此次迁移范围内。
+
+SF Pro / SF Symbols 为 Apple Inc. 系统字体，仅用于应用图标字形；正文默认全局使用 Android 系统字体，可选的 PingFangSC 字体按需从固定版本的上游仓库下载，不打包进 APK。SF Pro / SF Symbols 不属于 GPLv3 范围；授权说明见 [SF-Pro-NOTICE.md](docs/SF-Pro-NOTICE.md)。PingFangSC 来源及使用注意事项见 [PingFangSC-NOTICE.md](docs/PingFangSC-NOTICE.md)。
 
 当前玻璃效果仍属于实验性实现，视觉与兼容性会继续调整。
 
@@ -339,7 +352,7 @@ Text PV / PV Tool、BeatNet 及其他弥乐功能继续按照上游项目要求�
 
 ### 反馈问题与建议
 
-- 请优先前往 [GitHub Issues](https://github.com/lladlam/MeloX-Android/issues) 提交问题或建议；
+- 请优先前往 [GitHub Issues](https://github.com/MeloX-Third/MeloX-Android/issues) 提交问题或建议；
 - 如因网络问题无法访问，请**填写邮件发送至 `lladlam@outlook.com`**，注明**主题**、**问题详细说明 / 建议说明**，并附上**截图与日志**。
 
 ### 贡献代码

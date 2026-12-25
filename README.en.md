@@ -2,9 +2,9 @@
 
 [中文](README.md)
 
-[![Downloads](https://img.shields.io/github/downloads/lladlam/MeloX-Android/total?label=downloads&color=2ea44f)](https://github.com/lladlam/MeloX-Android/releases)
-[![Release](https://img.shields.io/github/v/release/lladlam/MeloX-Android?display_name=release&label=release&color=ff2d55)](https://github.com/lladlam/MeloX-Android/releases/latest)
-[![Last Commit](https://img.shields.io/github/last-commit/lladlam/MeloX-Android/main?label=last%20commit&color=007aff)](https://github.com/lladlam/MeloX-Android/commits/main)
+[![Downloads](https://img.shields.io/github/downloads/MeloX-Third/MeloX-Android/total?label=downloads&color=2ea44f)](https://github.com/MeloX-Third/MeloX-Android/releases)
+[![Release](https://img.shields.io/github/v/release/MeloX-Third/MeloX-Android?display_name=release&label=release&color=ff2d55)](https://github.com/MeloX-Third/MeloX-Android/releases/latest)
+[![Last Commit](https://img.shields.io/github/last-commit/MeloX-Third/MeloX-Android/main?label=last%20commit&color=007aff)](https://github.com/MeloX-Third/MeloX-Android/commits/main)
 [![QQ Group](https://img.shields.io/badge/QQ%20Group-MeloX--Android-12B7F5?logo=tencentqq&logoColor=white)](https://qm.qq.com/q/wbhFQxj7mo)
 [![Telegram](https://img.shields.io/badge/Telegram-MeloX--Android-26A5E4?logo=telegram&logoColor=white)](https://t.me/+Eiy42NxIVNUwOWU1)
 [![License](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
@@ -17,37 +17,29 @@
   Native Android port of MeloX, built with Kotlin and Jetpack Compose
 </p>
 
-## Desktop editions
+## Other platform editions
 
-The **Windows** and **Linux** editions are in their final verification stage. If you would like to use the Windows edition, please Star both projects:
+The **Windows** and **Linux** editions are in their final verification stage. The **Wear OS** watch edition is made by OnlineMo. Please Star these projects:
 
-- [MeloX-Windows](https://github.com/lladlam/MeloX-Windows)
-- [MeloX-Linux](https://github.com/lladlam/MeloX-Linux)
+- [MeloX-Windows](https://github.com/MeloX-Third/MeloX-Windows)
+- [MeloX-Linux](https://github.com/MeloX-Third/MeloX-Linux)
+- [MeloX-Watch](https://github.com/OnlineMo/MeloX-Watch) (made by OnlineMo)
 
 > [!IMPORTANT]
 > **MeloX Android is still in development.** Core features for the current Android scope have been migrated and continue to follow the MeloX mainline. Third-party APIs, OEM protocols, and OS versions can still change compatibility.
 
 > MeloX Android is an unofficial open-source project. It is not affiliated with, partnered with, or authorized by NetEase Cloud Music, Xiaomi, Apple, or their related companies.
 
-## Current version: 0.7.4-security
+## Current version: 0.8.1
 
-`0.7.4-security` (versionCode **29**, 2026-11-15) rotates the remote-config signing key, adds the forced security-update gate, and fixes the Android 10 RuntimeShader crash, download-job crash and Bilibili JSON OOM. It also includes the resolver plugin capability and plugin settings redesign.
+2026-12-19 · `versionCode 33` · [Download signed APKs](https://github.com/MeloX-Third/MeloX-Android/releases/tag/0.8.1) for Android 7.0 and later. Choose `arm64-v8a` for most phones or `armeabi-v7a` for 32-bit ARM devices. The official release can update 0.8.0 in place.
 
-- NetEase: song detail now respects the server's 100-song cap instead of silently dropping tracks; playlist writes validate the nested result so failures are no longer silent (#119); unified favorites also write back to NetEase.
-- Lyrics: one pipeline for every source, translation decided by language (mismatches dropped), cross-source translation merge with word-timing priority, and late QQ QRC now upgrades a line-timed lyric in place.
-- Player: GPU (AGSL) flowing-light background with retained and prewarmed frames, palette reused from the Coil cache, and an optional AutoMix saturation/speed boost.
-- Network, accounts and stability: safer retries, per-source cookie isolation, LAN PIN on every reconnect, plugin and download cleanup, and several playback/notification fixes.
-- New sponsor: 清风与黑糖C (CNY 18).
+- Copy playlists between supported services without changing the originals. Unmatched tracks are skipped.
+- AutoMix keeps intros and adapts fades to timing and loudness. Analysis requests standard quality without overriding your playback preference.
+- Reverse player gestures mid-transition, resume saved queues and open the playlist menu without the icon-library crash. Optional Bilibili video covers are off by default, foreground-only and can be restricted to unmetered networks.
+- Share line-timed lyrics, confirm the visible version before uploading and flag or withdraw contributions.
 
-- Experimental dynamic plugin sources: bounded package and signature validation, explicit permission confirmation, an isolated QuickJS runtime and account-scoped storage, wired through 13 capabilities from search and playback to lyrics, favorites, downloads, authentication and third-party resolvers. This is an RC engineering preview; API 24, complete UI/OAuth/background flows and physical-device acceptance are still pending. See [the plugin docs](docs/plugin-system/README.md).
-- Background restoration now keeps the active page and loaded data across stopped-Activity destruction for home/explore collections and charts, search results and details, library subpages, podcasts, downloads, cloud drive, messages and the full-screen player. Daily recommendations and charts also stop coming back blank on the second open.
-- Home quick actions use two half-width cards per snapped page with a left gutter and a 44dp right peek; card press ripples and rectangular shadows are gone. Added a configurable playback cache limit (256MB–2GB, LRU).
-- Listen Together gains a solo mode that keeps the room online without sending local commands. QQ Music bracket lines can become backing vocals of the previous line (off by default). Fixed the blank YouTube Music sign-in WebView, Qishui QR sign-in, and completed zh-Hans/zh-Hant/ja translations.
-- An optional experimental MeloX Rear companion entry appears under Settings → Experimental; the separate YTRear-derived app is not distributed with this release and its upstream license is still pending.
-
-- Download and full notes: [GitHub Releases](https://github.com/lladlam/MeloX-Android/releases/tag/0.7.4-security)
-- Version history: [CHANGELOG.md](CHANGELOG.md)
-- This release: [docs/releases/0.7.4-security.md](docs/releases/0.7.4-security.md)
+[Release notes and SHA-256 checksums](docs/releases/0.8.1.md) · [Changelog](CHANGELOG.md)
 
 > [!WARNING]
 > Third-party music sources are imported by the user and depend on external services. Sources used for testing before release have failed because of dead endpoints, rate limits, DNS or certificate errors, or unplayable URLs. MeloX cannot guarantee that any third-party source works. If you hit a problem, open Settings → About, scroll to the bottom, export all MeloX logs, and send them to `lladlam114@gmail.com`. Logs may contain account state, song metadata, request URLs, or other private data. Review them before sending.
@@ -168,7 +160,7 @@ The playable quality depends on the track, account entitlement, region, and the 
 
 iOS Live Activity and Dynamic Island map to the Android media notification, lyric notification, and optional HyperOS Focus Notification. iOS picture-in-picture lyrics map to Android's native picture-in-picture window, with the draggable floating lyric window as a fallback. Apple Watch, watchOS, and macOS targets are not part of the Android APK.
 
-Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. The result still depends on the Android version, GPU, and OEM compositor.
+Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. Dropdown and selection menus use Glasmio's anchored liquid-glass menu on Android 12+; Android 7-11 keeps the existing in-app popup fallback. The result still depends on the Android version, GPU, and OEM compositor.
 
 ## Stack
 
@@ -181,7 +173,7 @@ Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. The result still depends
 | Networking | OkHttp |
 | Images | Coil 3 |
 | Async | Kotlin Coroutines |
-| Glass / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop` |
+| Glass / Backdrop | Kyant0 `AndroidLiquidGlass` / `backdrop`; Glasmio menus on Android 12+ |
 | Xiaomi extras | HyperOS Focus Notification adapter |
 
 ## iOS to Android
@@ -194,12 +186,12 @@ Liquid Glass uses Kyant0 `AndroidLiquidGlass` Backdrop. The result still depends
 | MPNowPlayingInfoCenter / Remote Commands | MediaSession |
 | Live Activity / Dynamic Island | Standard media notification + optional HyperOS Focus Notification / Super Island |
 | SwiftUI Mesh / Flowing Light | Compose Canvas / dynamic color background |
-| Apple Liquid Glass | AndroidLiquidGlass Backdrop refraction, blur, and fallback |
+| Apple Liquid Glass | AndroidLiquidGlass Backdrop refraction, blur, and fallback; Glasmio anchored menus on Android 12+ |
 
 ## Requirements
 
-- Android 8.0 (API 26) or newer;
-- Android SDK 37;
+- Android 7.0 (API 24) or newer;
+- Android SDK 37.1 (platform `android-37.1`);
 - JDK 17;
 - Gradle 9.5.0;
 - Open the `android/` directory in a current Android Studio.
@@ -211,7 +203,7 @@ Some RuntimeShader and Backdrop effects need a newer Android version. Older vers
 1. Clone:
 
    ```bash
-   git clone https://github.com/lladlam/MeloX-Android.git
+   git clone https://github.com/MeloX-Third/MeloX-Android.git
    cd MeloX-Android
    ```
 
@@ -221,7 +213,7 @@ Some RuntimeShader and Backdrop effects need a newer Android version. Older vers
    MeloX-Android/android
    ```
 
-3. Install Android SDK 37 and use JDK 17.
+3. Install Android SDK 37.1 (platform `android-37.1`) and use JDK 17.
 
 4. Or build a debug APK with Gradle:
 
@@ -302,7 +294,9 @@ MeloX Android comes from the MeloX Android migration and also uses or references
 
 The Android app depends on the `backdrop` component from [Kyant0/AndroidLiquidGlass](https://github.com/Kyant0/AndroidLiquidGlass). `MeloXBackdropComponents.kt` adapts the official `LiquidButton` and `LiquidBottomTabs` samples while keeping MeloX iOS sizes and layout.
 
-SF Pro / SF Symbols are Apple Inc. system fonts used only for the app's icon glyphs. Normal UI text uses the Android system font everywhere by default; the optional MiSans family is downloaded on demand from its GitHub release and is not bundled in the APK. They are not covered by GPLv3; see [SF-Pro-NOTICE.md](docs/SF-Pro-NOTICE.md).
+Dropdown and selection menus use [NEORUAA/Glasmio](https://github.com/NEORUAA/Glasmio) 0.1.6 on Android 12+ (Apache License 2.0). Glasmio's AAR declares `minSdk 31`; the app keeps `minSdk 24` and routes Android 7-11 to the previous popup implementation, so no Glasmio menu is composed on those releases. The player quality selector is intentionally left on its existing implementation.
+
+SF Pro / SF Symbols are Apple Inc. system fonts used only for the app's icon glyphs. Normal UI text uses the Android system font everywhere by default; the optional PingFangSC family is fetched on demand from a pinned upstream source and is not bundled in the APK. SF Pro / SF Symbols are not covered by GPLv3; see [SF-Pro-NOTICE.md](docs/SF-Pro-NOTICE.md). PingFangSC provenance and usage caveats are documented in [PingFangSC-NOTICE.md](docs/PingFangSC-NOTICE.md).
 
 The glass effect is still experimental.
 

@@ -84,6 +84,7 @@ object TtmlLyricsParser {
                 durationMs = end?.minus(start)?.coerceAtLeast(1L),
                 text = plainText,
                 translation = translation,
+                translationLanguage = (inlineTranslation ?: storedTranslation)?.language,
                 adaptTranslation = adaptTranslation,
                 romanization = romanization,
                 agent = agent,
@@ -99,6 +100,7 @@ object TtmlLyricsParser {
             text = text,
             syllables = syllables,
             translation = translation,
+            translationLanguage = (inlineTranslation ?: storedTranslation)?.language,
             adaptTranslation = adaptTranslation,
             romanization = romanization,
             romanizationSyllables = romanizationSyllables,
@@ -132,6 +134,7 @@ object TtmlLyricsParser {
             text = strippedSyllables.joinToString("") { it.text }.trim(),
             syllables = strippedSyllables,
             translation = translation,
+            translationLanguage = (selected ?: translations[key])?.language,
             agent = parentAgent,
         )
     }
@@ -162,7 +165,7 @@ object TtmlLyricsParser {
         }
     }
 
-    private data class SelectedTranslation(val text: String, val exact: Boolean)
+    private data class SelectedTranslation(val text: String, val exact: Boolean, val language: String?)
 
     private fun parseTranslations(
         root: Element,
@@ -246,44 +249,31 @@ object TtmlLyricsParser {
         candidates: List<Element>,
         preference: MeloXLyricPreference,
     ): SelectedTranslation? {
-        if (candidates.isEmpty()) return null
+        val available = candidates.mapNotNull { element ->
+            val text = element.allText().trim().takeIf(String::isNotEmpty) ?: return@mapNotNull null
+            SelectedTranslation(text, exact = false, language = element.languageTag().takeIf(String::isNotBlank))
+        }
         val language = preference.languageTag
         if (language != null) {
-            // Only a translation in the requested language is usable.
-            candidates.firstOrNull { it.matchesLanguage(language) }?.let {
-                return SelectedTranslation(it.allText().trim(), exact = true)
-            }
-            return null
+            return available.firstOrNull { it.language?.substringBefore('-') == language }?.copy(exact = true)
         }
-        if (preference.script == MeloXLyricScript.Original) {
-            return SelectedTranslation(candidates.first().allText().trim(), exact = false)
-        }
+        val chinese = available.filter { it.language?.substringBefore('-') in setOf(null, "zh", "cmn") }
+        if (preference.script == MeloXLyricScript.Original) return chinese.firstOrNull() ?: available.firstOrNull()
         val wanted = if (preference.script == MeloXLyricScript.Traditional) "hant" else "hans"
         val opposite = if (wanted == "hant") "hans" else "hant"
-        val chinese = candidates.filter { it.isChineseTranslation() || it.languageTag().isBlank() }
-        chinese.firstOrNull { it.languageTag().contains(wanted) }?.let {
-            return SelectedTranslation(it.allText().trim(), exact = true)
-        }
-        val fallback = chinese.firstOrNull { !it.languageTag().contains(opposite) } ?: chinese.firstOrNull() ?: return null
-        return SelectedTranslation(fallback.allText().trim(), exact = false)
+        return chinese.firstOrNull { it.language?.contains(wanted) == true }?.copy(exact = true)
+            ?: chinese.firstOrNull { it.language?.contains(opposite) != true }
+            ?: chinese.firstOrNull()
     }
 
-    /** AMLL publishes alternate translations together with an explicit TTML language tag. */
-    private fun Element.isChineseTranslation(): Boolean {
-        val language = attr("xml:lang", "lang")?.trim()?.lowercase() ?: return false
-        return language == "zh" ||
-            language == "cmn" ||
-            language.startsWith("zh-") ||
-            language == "cmn-hans" ||
-            language == "cmn-hant"
-    }
-
-    private fun Element.languageTag(): String = attr("xml:lang", "lang").orEmpty().trim().lowercase()
-
-    /** `en` 同时匹配 `en`、`en-US`、`en-GB`。 */
-    private fun Element.matchesLanguage(language: String): Boolean {
-        val tag = languageTag()
-        return tag == language || tag.startsWith("$language-")
+    private fun Element.languageTag(): String {
+        val ownLanguage = attr("xml:lang", "lang")
+        // In AMLL metadata, <text for="L1"> inherits its translation track's
+        // language. The document's root language describes the original lyrics.
+        val trackLanguage = if (localTag == "text") {
+            (parentNode as? Element)?.takeIf { it.localTag == "translation" }?.attr("xml:lang", "lang")
+        } else null
+        return (ownLanguage ?: trackLanguage).orEmpty().trim().lowercase()
     }
 
     private fun String.decodeEntities(): String = replace("&amp;", "&").replace("&lt;", "<")

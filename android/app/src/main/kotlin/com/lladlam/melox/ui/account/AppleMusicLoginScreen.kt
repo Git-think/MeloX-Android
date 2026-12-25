@@ -98,19 +98,19 @@ fun AppleMusicLoginScreen(
             value = developerToken,
             onValueChange = { developerToken = it; error = null },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text("Developer Token", color = Color.Gray) },
+            placeholder = "Developer Token",
         )
         MeloXGlassTextField(
             value = musicUserToken,
             onValueChange = { musicUserToken = it; error = null },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(stringResource(R.string.account_music_user_token), color = Color.Gray) },
+            placeholder = stringResource(R.string.account_music_user_token),
         )
         MeloXGlassTextField(
             value = storefront,
             onValueChange = { storefront = it.take(8); error = null },
             modifier = Modifier.fillMaxWidth(),
-            placeholder = { Text(stringResource(R.string.account_storefront), color = Color.Gray) },
+            placeholder = stringResource(R.string.account_storefront),
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
         MeloXGlassButton(

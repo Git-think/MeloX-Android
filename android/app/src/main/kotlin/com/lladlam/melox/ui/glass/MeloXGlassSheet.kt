@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.glass
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -32,13 +33,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.kyant.backdrop.backdrops.emptyBackdrop
+import io.github.neoruaa.glasmio.glass.GlasmioBackdropProvider
+import io.github.neoruaa.glasmio.glass.rememberCrossWindowBackdrop
+import io.github.neoruaa.glasmio.glass.render.backdrops.rememberCanvasBackdrop
+import io.github.neoruaa.glasmio.ui.GlasmioBottomSheet
 import com.lladlam.melox.ui.theme.isMeloXDarkTheme
 import com.lladlam.melox.ui.animation.meloXPanelEnter
 import com.lladlam.melox.ui.animation.meloXPanelExit
@@ -51,6 +58,42 @@ import com.lladlam.melox.ui.animation.meloXPanelExit
  */
 @Composable
 fun MeloXGlassSheet(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val useGlasmio = MeloXGlasmioComponents.sheetEnabled &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        LocalView.current.isHardwareAccelerated
+    if (useGlasmio) {
+        // 弹层是独立窗口：采样要跨窗口换算，且要顺手把页面录制打开。
+        MeloXGlasmioCaptureWhile(visible)
+        val fallback = rememberCanvasBackdrop(MaterialTheme.colorScheme.background)
+        val crossWindow = rememberCrossWindowBackdrop(
+            LocalPlayerGlasmioBackdrop.current ?: fallback,
+        )
+        // ⚠ 弹层是独立窗口：把**跨窗口**的 backdrop 一起铺给内部（GlasmioBottomSheet
+        //   内部还会读 LocalBlurBackdrop），否则它拿到的仍是窗口外的原始层。
+        val backdrop = rememberPlayerSnapshotBackdrop() ?: crossWindow
+        GlasmioBackdropProvider(backdrop) {
+            GlasmioBottomSheet(
+                onDismissRequest = onDismiss,
+                visible = playerGlassReady(visible),
+                backdrop = backdrop,
+                modifier = modifier,
+                content = {
+                    androidx.compose.runtime.CompositionLocalProvider(LocalDialogGlass provides backdrop) { content() }
+                },
+            )
+        }
+    } else {
+        MeloXLegacyGlassSheet(visible, onDismiss, modifier, content)
+    }
+}
+
+@Composable
+private fun MeloXLegacyGlassSheet(
     visible: Boolean,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,

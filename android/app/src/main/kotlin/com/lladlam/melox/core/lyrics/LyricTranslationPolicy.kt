@@ -1,17 +1,6 @@
 package com.lladlam.melox.core.lyrics
 
-/**
- * Decides whether a lyric document needs a translation, and combines a
- * translation track from another source when the timelines line up.
- *
- * Rules (2026-11-15):
- *  - Main lyric language == the requested lyric language → no translation.
- *  - Chinese Simplified / Traditional are the *same* language: only the script
- *    conversion runs, a translation would be redundant.
- *  - Any other mismatch → a translation in the requested language is required.
- *  - A translation whose detected language differs from the request is dropped
- *    instead of being shown as if it were the requested language.
- */
+/** Applies the requested language to each lyric line and vocal independently. */
 internal enum class LyricTranslationDecision {
     /** Main lyric already is in the requested language: keep it, drop translation. */
     KeepMainOnly,
@@ -26,9 +15,6 @@ internal enum class LyricTranslationDecision {
 internal object LyricTranslationPolicy {
     /** Line-start tolerance when merging a translation track from another source. */
     const val COMBINE_TOLERANCE_MS = 120L
-
-    /** At least this share of the main lines must find a partner line. */
-    const val COMBINE_MIN_MATCH_RATIO = 0.6
 
     /**
      * Translation-only merges are allowed to fill a smaller share of the
@@ -47,10 +33,11 @@ internal object LyricTranslationPolicy {
      */
     private const val MAX_TRANSLATION_OFFSET_MS = 1_500L
 
-    private val kana = Regex("[\\u3040-\\u30FF]")
+    private val kana = Regex("[\\u3041-\\u3096\\u30A1-\\u30FA]")
     private val hangul = Regex("[\\uAC00-\\uD7AF\\u1100-\\u11FF]")
     private val han = Regex("[\\u4E00-\\u9FFF\\u3400-\\u4DBF]")
     private val latin = Regex("[A-Za-z]")
+    private val mixedLatinWord = Regex("[A-Za-z]{2,}")
 
     /**
      * Very small script-based language detector. Lyrics are short and code-mixed,
@@ -64,18 +51,39 @@ internal object LyricTranslationPolicy {
         val hangulCount = hangul.findAll(joined).count()
         val hanCount = han.findAll(joined).count()
         val latinCount = latin.findAll(joined).count()
-        val cjkTotal = kanaCount + hanCount
-        // Japanese almost always carries kana; a kanji-only line is treated as
-        // Chinese unless kana is meaningfully present.
-        if (kanaCount >= 2 && kanaCount * 4 >= cjkTotal) return "ja"
+        // One kana letter can distinguish a short Japanese line from Chinese.
+        // The regex excludes punctuation shared by both languages.
+        if (kanaCount > 0) return "ja"
         if (hangulCount >= 2 && hangulCount >= latinCount) return "ko"
         if (hanCount >= 2) return "zh"
         if (latinCount >= 3) return "en"
         return null
     }
 
-    fun detectLanguage(document: LyricsDocument): String? =
-        detectLanguage(document.lines.mapNotNull { it.text.takeIf(String::isNotBlank) })
+    fun needsTranslation(text: String, target: MeloXLyricPreference): Boolean {
+        if (text.isBlank()) return false
+        val language = detectLanguage(listOf(text))
+        if (decide(language, target) == LyricTranslationDecision.NeedTranslation) return true
+        // A Chinese, Japanese, or Korean line can still contain a foreign word
+        // whose meaning is supplied by an authored translation (e.g. MONO).
+        return (language == "zh" || language == "ja" || language == "ko") && mixedLatinWord.containsMatchIn(text)
+    }
+
+    fun filterTranslations(document: LyricsDocument, target: MeloXLyricPreference): LyricsDocument {
+        fun usable(text: String, translation: String?, language: String?): String? = translation?.takeIf {
+            if (it.isBlank() || !needsTranslation(text, target)) return@takeIf false
+            val declared = language?.substringBefore('-')?.let { if (it == "cmn") "zh" else it }
+            if (declared != null) declared == targetLanguage(target) else translationMatches(listOf(it), target)
+        }
+        return document.copy(lines = document.lines.map { line ->
+            line.copy(
+                translation = usable(line.text, line.translation, line.translationLanguage),
+                accompaniment = line.accompaniment.map { vocal ->
+                    vocal.copy(translation = usable(vocal.text, vocal.translation, vocal.translationLanguage))
+                },
+            )
+        })
+    }
 
     /** Language the requested preference points at, as a base tag. */
     fun targetLanguage(preference: MeloXLyricPreference): String =
@@ -107,6 +115,17 @@ internal object LyricTranslationPolicy {
         return detected == targetLanguage(target)
     }
 
+    fun mergeAvailableTranslations(
+        main: LyricsDocument,
+        alternative: LyricsDocument,
+        target: MeloXLyricPreference,
+    ): LyricsDocument {
+        val eligible = filterTranslations(main, target)
+        return combineTranslations(eligible, filterTranslations(alternative, target)) {
+            needsTranslation(it.text, target)
+        } ?: eligible
+    }
+
     /**
      * Merges the translation track of [alternative] into [main] when both
      * documents describe the same timeline.
@@ -117,7 +136,7 @@ internal object LyricTranslationPolicy {
      * with 62. Line-count equality is therefore not a valid guard here. A
      * constant lead-in offset between the two masters is estimated first (AMLL
      * and NetEase commonly differ by 100–300 ms), then matching uses the
-     * normal ±120 ms tolerance and the 60% match ratio.
+     * normal ±120 ms tolerance and the minimum match ratio.
      *
      * Only lines that currently have no translation are filled, and the whole
      * result is discarded when the timelines disagree — a mis-timed translation
@@ -127,6 +146,7 @@ internal object LyricTranslationPolicy {
         main: LyricsDocument,
         alternative: LyricsDocument,
         toleranceMs: Long = COMBINE_TOLERANCE_MS,
+        needsTranslation: (LyricLine) -> Boolean = { true },
     ): LyricsDocument? {
         if (main.lines.isEmpty() || alternative.lines.isEmpty()) return null
         val translated = alternative.lines.filter { !it.translation.isNullOrBlank() }
@@ -145,11 +165,12 @@ internal object LyricTranslationPolicy {
             }
             .toMap()
 
+        fun canFill(line: LyricLine) = line.text.isNotBlank() &&
+            line.translation.isNullOrBlank() && needsTranslation(line)
+
         var filled = 0
-        var matched = 0
         val merged = main.lines.map { line ->
-            if (!line.translation.isNullOrBlank()) return@map line
-            if (line.text.isBlank()) return@map line
+            if (!canFill(line)) return@map line
             val timePartner = partners[line.timeMs]
                 ?: adjusted.minByOrNull { kotlin.math.abs(it.timeMs - line.timeMs) }
                     ?.takeIf { kotlin.math.abs(it.timeMs - line.timeMs) <= toleranceMs }
@@ -158,16 +179,19 @@ internal object LyricTranslationPolicy {
             if (partner == null) {
                 return@map line
             }
-            matched++
             val text = partner.translation ?: return@map line
             filled++
-            line.copy(translation = text)
+            line.copy(
+                translation = text,
+                translationLanguage = partner.translationLanguage,
+                adaptTranslation = alternative.source != LyricSource.AmlL || partner.adaptTranslation,
+            )
         }
         if (filled == 0) return null
         // The ratio is measured against the lines that actually needed a
         // translation, not against every line in the document.
-        val candidates = main.lines.count { it.text.isNotBlank() && it.translation.isNullOrBlank() }
-        if (candidates > 0 && matched.toFloat() / candidates < COMBINE_MIN_TRANSLATION_MATCH_RATIO) {
+        val candidates = main.lines.count(::canFill)
+        if (candidates > 0 && filled.toDouble() / candidates < COMBINE_MIN_TRANSLATION_MATCH_RATIO) {
             return null
         }
         return main.copy(lines = merged)
@@ -198,14 +222,4 @@ internal object LyricTranslationPolicy {
         if (deltas.size < minOf(main.size, translated.size) / 3) return 0L
         return deltas[deltas.size / 2]
     }
-
-    /** Strips every translation, used when no usable translation remains. */
-    fun withoutTranslations(document: LyricsDocument): LyricsDocument = document.copy(
-        lines = document.lines.map { line ->
-            line.copy(
-                translation = null,
-                accompaniment = line.accompaniment.map { it.copy(translation = null) },
-            )
-        },
-    )
 }

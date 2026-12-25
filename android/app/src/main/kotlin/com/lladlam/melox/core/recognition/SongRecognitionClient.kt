@@ -37,6 +37,7 @@ data class SongRecognitionResult(
 class SongRecognitionClient(
     private val context: Context,
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
+    private val allowPluginRanking: Boolean = true,
 ) : AutoCloseable {
     private val fingerprintRuntime = FingerprintRuntime(context.applicationContext)
 
@@ -51,14 +52,45 @@ class SongRecognitionClient(
         return match(fingerprint, durationSeconds)
     }
 
-    suspend fun recognizeLocal(uri: Uri, durationMs: Long, segmentStartMs: Long? = null): List<SongRecognitionResult> {
-        // Keep local requests the same size as the reliable microphone flow. A
-        // 15-second fingerprint makes the GET query unnecessarily large and is
-        // commonly reset by the HTTP/2 endpoint.
-        val seconds = 9
-        val samples = LocalAudioSegmentExtractor.extract(context, uri, durationMs, seconds * 1_000L, segmentStartMs)
+    suspend fun recognizeLocal(uri: Uri, durationMs: Long, segmentStartMs: Long? = null): List<SongRecognitionResult> =
+        recognizeLocalAt(uri, durationMs, segmentStartMs, seconds = 9)
+
+    /**
+     * Extract an arbitrary random segment from the actual audio file and send
+     * that fragment's fingerprint to the recognizer. Used by the two-segment
+     * lyric fallback so it never records through the microphone.
+     */
+    suspend fun recognizeLocalAt(
+        uri: Uri,
+        durationMs: Long,
+        segmentStartMs: Long?,
+        seconds: Int = 3,
+    ): List<SongRecognitionResult> {
+        require(seconds in 3..15)
+        val samples = LocalAudioSegmentExtractor.extract(
+            context,
+            uri,
+            durationMs,
+            seconds * 1_000L,
+            segmentStartMs,
+        )
         val fingerprint = fingerprintRuntime.generate(samples)
         return match(fingerprint, seconds)
+    }
+
+    suspend fun recognizePcm(samples: FloatArray, durationSeconds: Int): List<SongRecognitionResult> {
+        require(durationSeconds in 3..15)
+        val fingerprint = fingerprintRuntime.generate(samples)
+        return match(fingerprint, durationSeconds)
+    }
+
+    suspend fun recognizePlayback(
+        resultCode: Int,
+        data: android.content.Intent,
+        durationSeconds: Int,
+    ): List<SongRecognitionResult> {
+        val samples = PlaybackAudioCapture.capture(context, resultCode, data, durationSeconds)
+        return recognizePcm(samples, durationSeconds)
     }
 
     override fun close() {
@@ -123,7 +155,7 @@ class SongRecognitionClient(
                 .header("User-Agent", "Mozilla/5.0 (Linux; Android) MeloX/1.0")
                 .get()
                 .build()
-            httpClient.newCall(request).execute().use { response ->
+            val matches = httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) throw IOException("听歌识曲请求失败：HTTP ${response.code}")
                 val root = JSONObject(response.body.string())
                 if (root.optInt("code", 200) != 200) {
@@ -140,6 +172,8 @@ class SongRecognitionClient(
                     }
                 }
             }
+            if (allowPluginRanking) com.lladlam.melox.core.provider.netease.LegacyNeteaseRecognition.order(context.applicationContext, matches)
+            else matches
         }
 
     private fun parseSong(value: JSONObject?): SearchSong? {

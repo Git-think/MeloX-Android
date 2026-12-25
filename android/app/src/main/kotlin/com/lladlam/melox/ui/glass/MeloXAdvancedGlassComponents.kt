@@ -30,7 +30,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -111,7 +110,9 @@ fun MeloXBottomSearchToolbar(
             value = value,
             onValueChange = onValueChange,
             modifier = Modifier.weight(1f),
-            placeholder = { Text(placeholder, color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f)) },
+            placeholder = placeholder,
+            // 外层已经画了胶囊，别再套一层 Glasmio 材质。
+            useGlasmioMaterial = false,
         )
         MeloXGlassIconButton(MeloXSymbol.Xmark, onClose, contentDescription = "关闭搜索")
     }
@@ -159,12 +160,10 @@ fun MeloXGlassActionSheet(
     MeloXGlassSheet(visible = visible, onDismiss = onDismiss) {
         Text(title, modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp), style = MeloXTypography.title2.inheritAmbientFamily())
         actions.forEach { action ->
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable(role = Role.Button) { onDismiss(); action.onClick() }
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+            MeloXGlassButton(
+                onClick = { onDismiss(); action.onClick() },
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                style = if (action.destructive) MeloXGlassButtonStyle.Destructive else MeloXGlassButtonStyle.Bordered,
             ) {
                 MeloXSymbolIcon(action.symbol, Modifier.size(23.dp), if (action.destructive) MeloXSystemColors.Red else MaterialTheme.colorScheme.onSurface)
                 Text(action.title, modifier = Modifier.padding(start = 12.dp), color = if (action.destructive) MeloXSystemColors.Red else MaterialTheme.colorScheme.onSurface)
@@ -184,15 +183,14 @@ fun MeloXGlassAlert(
     fieldValue: String? = null,
     onFieldValueChange: ((String) -> Unit)? = null,
 ) {
-    MeloXGlassDialog(visible = visible, onDismiss = onDismiss) {
-        Text(title, style = MeloXTypography.title2.inheritAmbientFamily(), fontWeight = FontWeight.Bold)
+    MeloXAlertDialog(visible = visible, onDismiss = onDismiss, title = title) { close ->
         Text(message, modifier = Modifier.padding(top = 6.dp), color = MaterialTheme.colorScheme.onSurface.copy(alpha = .58f))
         if (fieldValue != null && onFieldValueChange != null) {
             MeloXGlassTextField(fieldValue, onFieldValueChange, Modifier.fillMaxWidth().padding(top = 14.dp))
         }
         Row(Modifier.fillMaxWidth().padding(top = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            MeloXGlassButton(onDismiss, Modifier.weight(1f), contentPadding = PaddingValues(vertical = 11.dp)) { Text("取消") }
-            MeloXGlassButton(onConfirm, Modifier.weight(1f), style = MeloXGlassButtonStyle.BorderedProminent, contentPadding = PaddingValues(vertical = 11.dp)) { Text(confirmTitle) }
+            MeloXGlassButton({ close(onDismiss) }, Modifier.weight(1f), contentPadding = PaddingValues(vertical = 11.dp)) { Text("取消") }
+            MeloXGlassButton({ close(onConfirm) }, Modifier.weight(1f), style = MeloXGlassButtonStyle.BorderedProminent, contentPadding = PaddingValues(vertical = 11.dp)) { Text(confirmTitle) }
         }
     }
 }

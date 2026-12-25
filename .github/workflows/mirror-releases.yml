@@ -1,6 +1,6 @@
 name: Mirror upstream releases
 
-# Mirrors lladlam's versioned releases (e.g. 0.6.2) onto this fork: merges
+# Mirrors MeloX-Third/MeloX-Android versioned releases (e.g. 0.6.2) onto this fork: merges
 # upstream main into this fork's main (merge, never reset, so local patches
 # stay on top and a conflict fails the job instead of overwriting anything),
 # builds :app:assembleRelease from that result, and publishes it with the same
@@ -48,7 +48,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          upstream_json=$(gh api "repos/lladlam/MeloX-Android/releases?per_page=30")
+          upstream_json=$(gh api "repos/MeloX-Third/MeloX-Android/releases?per_page=30")
           # Only version-shaped app releases (0.6.4, android-v0.4.1-Beta, ...);
           # resource releases such as autosync-native-v1.0.0 must be skipped.
           tag=$(jq -r '[.[] | select(.draft == false) | select(.tag_name != "dev-latest") | select(.tag_name | test("^(android-)?v?[0-9]+\\.[0-9]+\\.[0-9]+"))][0].tag_name // empty' <<<"$upstream_json")
@@ -75,7 +75,7 @@ jobs:
       - name: Merge upstream main into this fork
         if: steps.find.outputs.tag != ''
         run: |
-          git remote add upstream https://github.com/lladlam/MeloX-Android.git
+          git remote add upstream https://github.com/MeloX-Third/MeloX-Android.git
           git fetch --no-tags upstream main
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -104,7 +104,7 @@ jobs:
         if: steps.find.outputs.tag != ''
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+          sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 
       - name: Build signed release APK
         if: steps.find.outputs.tag != ''

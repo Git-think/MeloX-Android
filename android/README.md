@@ -34,7 +34,7 @@
 需要：
 
 - JDK 17
-- Android SDK 37
+- Android SDK 37.1 (platform `android-37.1`)
 - Gradle 9.5.0
 
 在当前目录运行：

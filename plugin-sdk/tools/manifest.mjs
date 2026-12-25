@@ -27,9 +27,20 @@ export function validateManifest(value) {
       throw new Error("Invalid exact ASCII hostname");
     }
   }
+  for (const suffix of value.mediaDomainSuffixes ?? []) {
+    const labels = suffix.split(".");
+    const secondLevelPublic = labels.length === 2 && labels[1].length === 2 && ["com", "net", "org", "gov", "edu", "ac", "co"].includes(labels[0]);
+    if (suffix.length > 128 || /[^a-z0-9.-]/.test(suffix) || labels.length < 2 || secondLevelPublic || !/[a-z]/.test(suffix) ||
+        !labels.every(label => label.length <= 63 && /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label))) {
+      throw new Error("Invalid media domain suffix");
+    }
+  }
+  if (value.capabilities.includes("localMedia") && ((value.networkDomains ?? []).length || (value.mediaDomainSuffixes ?? []).length || value.authentication || value.lanCookie || value.lanTokenHeader || value.capabilities.includes("resolver"))) throw new Error("Local media plugins cannot use network access");
+  if ((value.lanCookie || value.lanTokenHeader) && (value.mediaDomainSuffixes ?? []).length) throw new Error("LAN plugins cannot use public media suffixes");
   if (value.authentication?.type === "apiToken") {
     const auth = value.authentication;
-    if (["host", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection", "upgrade", "cookie"].includes(auth.header.toLowerCase()) ||
+    if (auth.header.toLowerCase() === "cookie" && (auth.domains.length !== 1 || !/^[A-Za-z0-9_-]{1,64}=$/.test(auth.prefix))) throw new Error("Invalid cookie credential policy");
+    if (["host", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection", "upgrade"].includes(auth.header.toLowerCase()) ||
         /[^A-Za-z0-9-]/.test(auth.header) || /[^ -~]/.test(auth.prefix) ||
         !auth.domains.every(host => (value.networkDomains ?? []).includes(host))) throw new Error("Invalid credential policy");
   }
@@ -42,6 +53,20 @@ export function validateManifest(value) {
           !(value.networkDomains ?? []).includes(url.hostname)) throw new Error("Invalid OAuth endpoint");
     }
     if (!auth.domains.every(host => (value.networkDomains ?? []).includes(host)) || auth.scopes.some(scope => /["\\]/.test(scope))) throw new Error("Invalid OAuth policy");
+  }
+  if (value.authentication?.type === "session") {
+    const auth = value.authentication;
+    if (!auth.domains.every(host => (value.networkDomains ?? []).includes(host)) ||
+        !(auth.loginDomains ?? []).every(host => (value.networkDomains ?? []).includes(host))) {
+      throw new Error("Invalid session domain policy");
+    }
+    if (auth.cookieHeader !== undefined && (!auth.cookieHeader.trim() || /[^ -~]/.test(auth.cookieHeader))) {
+      throw new Error("Invalid session cookieHeader");
+    }
+  }
+  if (value.lanTokenHeader && ["host", "cookie", "connection", "content-length", "transfer-encoding", "proxy-authorization", "proxy-connection", "upgrade"].includes(value.lanTokenHeader.toLowerCase())) throw new Error("Invalid LAN token header");
+  if (value.contributions && new Set(value.contributions.map(entry => entry.id)).size !== value.contributions.length) {
+    throw new Error("Duplicate UI contribution ID");
   }
   return value;
 }

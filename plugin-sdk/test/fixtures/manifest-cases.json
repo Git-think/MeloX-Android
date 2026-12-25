@@ -9,7 +9,20 @@
     "networkDomains": ["example.com"]
   },
   "cases": [
+    {"name": "collection exclusions: one exclusion", "patch": {"capabilities": ["userLibrary"], "unsupportedLibraryCollections": ["savedAlbums"]}, "valid": true},
+    {"name": "collection exclusions: both exclusions", "patch": {"capabilities": ["userLibrary"], "unsupportedLibraryCollections": ["savedAlbums", "followedArtists"]}, "valid": true},
+    {"name": "collection exclusions: wrong type", "patch": {"capabilities": ["userLibrary"], "unsupportedLibraryCollections": "savedAlbums"}, "valid": false},
+    {"name": "collection exclusions: empty", "patch": {"capabilities": ["userLibrary"], "unsupportedLibraryCollections": []}, "valid": false},
+    {"name": "collection exclusions: numeric entry", "patch": {"capabilities": ["userLibrary"], "unsupportedLibraryCollections": [1]}, "valid": false},
+    {"name": "collection exclusions: duplicate", "patch": {"capabilities": ["userLibrary"], "unsupportedLibraryCollections": ["savedAlbums", "savedAlbums"]}, "valid": false},
+    {"name": "collection exclusions: other method", "patch": {"capabilities": ["userLibrary"], "unsupportedLibraryCollections": ["userPlaylists"]}, "valid": false},
+    {"name": "collection exclusions cannot grant userLibrary", "patch": {"unsupportedLibraryCollections": ["savedAlbums"]}, "valid": false},
+    { "name": "local media", "patch": { "capabilities": ["localMedia", "search", "playback"], "networkDomains": [] }, "valid": true },
+    { "name": "local media with network domains", "patch": { "capabilities": ["localMedia", "search", "playback"] }, "valid": false },
     { "name": "valid base", "patch": {}, "valid": true },
+    { "name": "UI capability with extensions entry", "patch": { "capabilities": ["ui"], "contributions": [{ "id": "settings", "title": "Settings", "slot": "extensions" }] }, "valid": true },
+    { "name": "UI capability without contributions", "patch": { "capabilities": ["ui"] }, "valid": false },
+    { "name": "UI contribution without capability", "patch": { "contributions": [{ "id": "settings", "title": "Settings", "slot": "extensions" }] }, "valid": false },
     { "name": "unsupported API", "patch": { "apiVersion": 2 }, "valid": false },
     { "name": "API string", "patch": { "apiVersion": "1" }, "valid": false },
     { "name": "fractional API", "patch": { "apiVersion": 1.2 }, "valid": false },
@@ -36,10 +49,15 @@
     { "name": "local homepage", "patch": { "homepage": "file:///data/private" }, "valid": false },
     { "name": "userinfo homepage", "patch": { "homepage": "https://secret@example.com/" }, "valid": false },
     { "name": "resolver only", "patch": { "capabilities": ["resolver"] }, "valid": true },
-    { "name": "all capabilities", "patch": { "capabilities": ["search", "playback", "lyrics", "playlists", "albums", "artists", "rankings", "homeFeed", "userLibrary", "favorites", "download", "authentication", "resolver"], "authentication": { "type": "none" } }, "valid": true },
+    { "name": "all capabilities", "patch": { "capabilities": ["search", "playback", "lyrics", "playlists", "playlistWrite", "playlistCreate", "playlistRename", "playlistDelete", "playlistRemoveMember", "playlistReorder", "albums", "artists", "rankings", "homeFeed", "userLibrary", "favorites", "download", "authentication", "resolver"], "authentication": { "type": "none" } }, "valid": true },
     { "name": "token permission subset", "patch": { "capabilities": ["authentication"], "authentication": { "type": "apiToken", "header": "Authorization", "prefix": "Bearer ", "domains": ["example.com"] } }, "valid": true },
     { "name": "token permission escape", "patch": { "capabilities": ["authentication"], "authentication": { "type": "apiToken", "header": "Authorization", "prefix": "Bearer ", "domains": ["other.example.com"] } }, "valid": false },
     { "name": "oauth public client", "patch": { "capabilities": ["authentication"], "authentication": { "type": "oauth2Pkce", "authorizationEndpoint": "https://example.com/authorize", "tokenEndpoint": "https://example.com/token", "clientId": "public", "scopes": ["music.read"], "domains": ["example.com"] } }, "valid": true },
-    { "name": "oauth token domain escape", "patch": { "capabilities": ["authentication"], "authentication": { "type": "oauth2Pkce", "authorizationEndpoint": "https://example.com/authorize", "tokenEndpoint": "https://other.example.com/token", "clientId": "public", "scopes": [], "domains": ["example.com"] } }, "valid": false }
+    { "name": "oauth token domain escape", "patch": { "capabilities": ["authentication"], "authentication": { "type": "oauth2Pkce", "authorizationEndpoint": "https://example.com/authorize", "tokenEndpoint": "https://other.example.com/token", "clientId": "public", "scopes": [], "domains": ["example.com"] } }, "valid": false },
+    { "name": "session multi-domain", "patch": { "capabilities": ["authentication"], "networkDomains": ["api.example.com", "login.example.com"], "authentication": { "type": "session", "domains": ["api.example.com"], "loginDomains": ["login.example.com"], "fields": ["token", "uid"], "cookieHeader": "token={{token}}", "cookieImport": true } }, "valid": true },
+    { "name": "session login domain escape", "patch": { "capabilities": ["authentication"], "networkDomains": ["api.example.com"], "authentication": { "type": "session", "domains": ["api.example.com"], "loginDomains": ["other.example.com"], "fields": ["token"] } }, "valid": false },
+    { "name": "media domain suffixes valid", "patch": { "mediaDomainSuffixes": ["cdn.example.com"] }, "valid": true },
+    { "name": "media domain suffix rejects top-level", "patch": { "mediaDomainSuffixes": ["com"] }, "valid": false },
+    { "name": "media domain suffix rejects second-level public", "patch": { "mediaDomainSuffixes": ["com.cn"] }, "valid": false }
   ]
 }

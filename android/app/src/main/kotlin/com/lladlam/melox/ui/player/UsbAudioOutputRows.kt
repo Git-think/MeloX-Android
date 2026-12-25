@@ -27,6 +27,8 @@ import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.meloXLiquidButton
 import com.lladlam.melox.usb.MeloXUsbAudioSession
+import io.github.neoruaa.glasmio.ui.GlasmioButton
+import io.github.neoruaa.glasmio.glass.GlassEmphasis
 import kotlinx.coroutines.launch
 
 @Composable
@@ -40,18 +42,20 @@ internal fun UsbAudioOutputRows(onDismiss: () -> Unit) {
     usb.devices.forEach { target ->
         val active = usb.device?.deviceId == target.deviceId
         val color = if (active) Color.Black else Color.White
-        Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(22.dp))
-            .meloXLiquidButton(shape = RoundedCornerShape(22.dp), surfaceColor = if (active) Color(0xFFFFFDEB) else Color.Black.copy(alpha = .40f))
-            .semantics { selected = active }
-            .clickable(enabled = !usb.busy && !com.lladlam.melox.dlna.DlnaSession.busy && !com.lladlam.melox.miplay.MiPlaySession.busy && !com.lladlam.melox.lan.MeloXLanSession.busy, role = Role.Button) {
-                scope.launch { if (usb.start(context, target)) onDismiss() }
-            }.padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-            MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) Color(0xFFFF3B30) else color)
-            Column(Modifier.weight(1f).padding(start = 16.dp)) {
-                Text(target.productName ?: "USB DAC", color = color, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(if (active) usb.description else stringResource(R.string.usb_exclusive_profile), color = color.copy(alpha = .55f), fontSize = 10.sp)
-            }
-        }
+        GlasmioButton(
+            onClick = { scope.launch { if (usb.start(context, target)) onDismiss() } },
+            enabled = !usb.busy && !com.lladlam.melox.dlna.DlnaSession.busy && !com.lladlam.melox.miplay.MiPlaySession.busy && !com.lladlam.melox.lan.MeloXLanSession.busy,
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).semantics { selected = active },
+            emphasis = if (active) GlassEmphasis.Prominent else GlassEmphasis.Regular,
+            navigationSurfaceColor = if (active) Color(0xFFFFFDEB) else null,
+            content = {
+                MeloXSymbolIcon(MeloXSymbol.Devices, Modifier.size(24.dp), if (active) Color(0xFFFF3B30) else color)
+                Column(Modifier.weight(1f).padding(start = 16.dp)) {
+                    Text(target.productName ?: "USB DAC", color = color, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(if (active) usb.description else stringResource(R.string.usb_exclusive_profile), color = color.copy(alpha = .55f), fontSize = 10.sp)
+                }
+            },
+        )
     }
     if (usb.active) Text(stringResource(R.string.usb_exclusive_stop), color = Color.Black,
         modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp))

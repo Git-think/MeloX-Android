@@ -94,6 +94,29 @@ class TtmlLyricsParserTest {
     }
 
     @Test
+    fun readsAmllTrackLanguageAndPreservesItThroughFiltering() {
+        val ttml = """
+            <tt xmlns="http://www.w3.org/ns/ttml" xmlns:itunes="http://music.apple.com/lyric-ttml-internal" xml:lang="ja">
+              <head><metadata><itunes:translations>
+                <itunes:translation xml:lang="de"><itunes:text for="L1">Abstand</itunes:text></itunes:translation>
+                <itunes:translation xml:lang="tr"><itunes:text for="L1">Aramızdaki mesafe</itunes:text></itunes:translation>
+                <itunes:translation xml:lang="zh-Hant"><itunes:text for="L1">兩個人的距離</itunes:text></itunes:translation>
+              </itunes:translations></metadata></head>
+              <body><div><p begin="1.000" end="2.000" itunes:key="L1">二人の距離</p></div></body>
+            </tt>
+        """.trimIndent()
+        fun translationFor(setting: String): String? {
+            val preference = MeloXLyricPreference.fromSetting(setting)
+            val document = LyricTimelineProcessor.process(TtmlLyricsParser.parse(ttml, preference))
+            return LyricTranslationPolicy.filterTranslations(document, preference).lines.single().translation
+        }
+
+        assertEquals("Aramızdaki mesafe", translationFor("tr"))
+        assertEquals("兩個人的距離", translationFor("zh-Hans"))
+        assertEquals(null, translationFor("en"))
+    }
+
+    @Test
     fun officialApiLookupPrefersPlatformId() {
         assertEquals("ncmMusicId", AmlldbLyricQuery.Netease(186016).officialParameter()?.first)
         assertEquals("186016", AmlldbLyricQuery.Netease(186016).officialParameter()?.second)

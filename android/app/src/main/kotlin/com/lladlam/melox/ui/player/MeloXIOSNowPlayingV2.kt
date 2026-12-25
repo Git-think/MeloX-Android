@@ -1,4 +1,7 @@
-﻿package com.lladlam.melox.ui.player
+package com.lladlam.melox.ui.player
+
+import com.lladlam.melox.core.plugin.PluginUiSlot
+import com.lladlam.melox.ui.plugin.PluginUiEntries
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ContentTransform
@@ -60,7 +63,10 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -69,20 +75,20 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lladlam.melox.core.account.NeteaseSessionStore
+import com.lladlam.melox.R
 import com.lladlam.melox.core.audio.MusicQuality
-import com.lladlam.melox.core.audio.MusicQualityPreferences
-import com.lladlam.melox.core.audio.MusicQualityRuntime
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.audio.SongAudioAvailability
 import com.lladlam.melox.ui.glass.meloXLiquidButton
 import com.lladlam.melox.ui.glass.MeloXGlassMaterial
 import com.lladlam.melox.ui.glass.meloXGlassSurface
+import com.lladlam.melox.ui.glass.meloXScenePageDisc
+import com.lladlam.melox.ui.meloXHaptic
+import com.lladlam.melox.ui.meloXSelectionHaptic
 import com.lladlam.melox.ui.settings.MeloXSettingsRuntime
 import com.lladlam.melox.ui.settings.MeloXPlayerBackgroundMode
 import com.lladlam.melox.ui.animation.MeloXMotion
 import com.lladlam.melox.playback.PlaybackCommands
-import com.lladlam.melox.playback.CrossProviderPlaybackRuntime
-import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
 
 private const val PLAYER_CONTROLS_HEIGHT = 279
@@ -113,15 +119,27 @@ fun MeloXIOSNowPlayingV2(
                     isPlaying = state.isPlaying,
                 )
             } else if (MeloXSettingsRuntime.playerBackgroundMode == MeloXPlayerBackgroundMode.FlowingLight) {
-                MeloXFlowingLightBackdrop(
-                    artworkUrl = state.artworkUrl,
-                    isPlaying = state.isPlaying,
-                    mixProgress = { state.transitionProgress },
-                    mixOutgoingArtworkUrl = state.outgoingArtworkUrl
-                        .takeIf { state.isInTransition && !state.transitionHandedOff },
-                    mixIncomingArtworkUrl = state.incomingArtworkUrl
-                        .takeIf { state.isInTransition && !state.transitionHandedOff },
-                )
+                // 2026-11-30（方案 A+D）：低端机改用静态模糊封面，见 `MeloXPlayerBackgroundLayer`。
+                if (MeloXBackdropMotion.animated) {
+                    MeloXFlowingLightBackdrop(
+                        artworkUrl = state.artworkUrl,
+                        isPlaying = state.isPlaying,
+                        mixProgress = { state.transitionProgress },
+                        mixOutgoingArtworkUrl = state.outgoingArtworkUrl
+                            .takeIf { state.isInTransition && !state.transitionHandedOff },
+                        mixIncomingArtworkUrl = state.incomingArtworkUrl
+                            .takeIf { state.isInTransition && !state.transitionHandedOff },
+                    )
+                } else {
+                    // 🔴 2026-11-30 13:2x：与 `MeloXPlayerBackgroundLayer` 同步 —— 降级档
+                    //   改成「静态模糊」：复用歌词页材质（384px 取样 + 高斯 + 饱和度），
+                    //   但只挂 1 层且不推进时钟 ⇒ 一次性光栅、稳态零重绘。
+                    MeloXLyricsArtworkBackdrop(
+                        artworkUrl = state.artworkUrl,
+                        isPlaying = false,
+                        planeOverride = 1,
+                    )
+                }
             } else if (MeloXSettingsRuntime.playerBackgroundMode == MeloXPlayerBackgroundMode.CustomImage) {
                 MeloXCustomImageBackdrop(
                     path = MeloXSettingsRuntime.customBackgroundPath,
@@ -361,6 +379,7 @@ private fun MeloXArtworkPageV3(
             ) {
                 if (drawArtwork) {
                     Artwork(
+                        fullCover = true,
                         url = state.artworkUrl,
                         modifier = Modifier
                             .fillMaxSize()
@@ -384,7 +403,9 @@ private fun MeloXArtworkPageV3(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = state.title.ifBlank { "正在播放" },
+                        text = state.title.ifBlank {
+                            stringResource(if (state.queue.isEmpty()) R.string.player_idle_title else R.string.player_now_playing)
+                        },
                         color = Color.White,
                         fontSize = 20.sp,
                         lineHeight = 24.sp,
@@ -402,11 +423,19 @@ private fun MeloXArtworkPageV3(
                         modifier = Modifier.padding(top = 2.dp),
                     )
                 }
+                val v2Haptic = meloXHaptic()
+                val anchorState = LocalMeloXSongActionsAnchor.current
+                val actionCoords = remember { arrayOfNulls<androidx.compose.ui.layout.LayoutCoordinates>(1) }
                 Box(
                     modifier = Modifier
                         .size(40.dp)
+                        .onGloballyPositioned { actionCoords[0] = it }
                         .clip(CircleShape)
-                        .clickable(onClick = onMore),
+                        .clickable {
+                            anchorState?.value = actionCoords[0]?.takeIf { it.isAttached }?.boundsInWindow()
+                            meloXSelectionHaptic(v2Haptic)
+                            onMore()
+                        },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -438,7 +467,11 @@ private fun MeloXBottomControlsV3(
         Spacer(Modifier.height(19.dp))
         MeloXTransportControlsV3(state)
         Spacer(Modifier.height(31.dp))
-        MeloXVolumeControlV3(state)
+        if (MeloXSettingsRuntime.showVolumeSlider) {
+            MeloXVolumeControlV3(state)
+        } else {
+            Spacer(Modifier.height(MeloXVolumeRowHeight))
+        }
         Spacer(Modifier.height(3.dp))
         MeloXPageSelectorV3(
             state = state,
@@ -460,7 +493,15 @@ private fun MeloXProgressControlV3(state: MeloXPlaybackUiState) {
     // ★ 统一「按压放大 + 相对拖动」：首次按下不跳值，拖动按相对位移增减。
     val sliderGesture = rememberMeloXRelativeSliderGesture()
     val trackHeight by animateDpAsState(
-        targetValue = if (scrubbing) MeloXMediaBarThicknessActive else MeloXMediaBarThickness,
+        // 🔴🔴 2026-11-13（与 SceneProgressControl 同款修复）：`scrubbing` 只在滑动
+        //   时置位 ⇒ 长按不动条不变粗，必须动手指才竖向放大。并入按住旁听态
+        //   （`sliderGesture.pressed`，由下方 [meloXRelativeSliderPress] 的
+        //   press detector 驱动）⇒ 长按 / 滑动 / 点按都立即变粗。
+        targetValue = if (scrubbing || sliderGesture.pressed) {
+            MeloXMediaBarThicknessActive
+        } else {
+            MeloXMediaBarThickness
+        },
         animationSpec = tween(120),
         label = "progress-track-height",
     )
@@ -561,44 +602,17 @@ private fun MeloXQualityChipV3(
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current.applicationContext
-    val qualityClient = remember(context) {
-        NeteaseQualityClient(
-            cookieProvider = { NeteaseSessionStore.readCookie(context) },
-        )
-    }
     var expanded by remember { mutableStateOf(false) }
-    var selected by remember(context) {
-        mutableStateOf(
-            MusicQualityPreferences.read(context).also { MusicQualityRuntime.selected = it },
-        )
+    val display = playbackQualityDisplay(state)
+    val selected = display.requested
+    val displayTitle = display.chipTitle
+    var availability by remember(state.mediaId) { mutableStateOf(SongAudioAvailability.Unknown) }
+    LaunchedEffect(expanded, state.mediaId) {
+        if (!expanded || display.downloaded || availability.isKnown) return@LaunchedEffect
+        val id = state.mediaId?.toLongOrNull() ?: return@LaunchedEffect
+        availability = NeteaseQualityClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+            .audioAvailability(id)
     }
-    var actual by remember(state.mediaId) {
-        mutableStateOf(MusicQualityRuntime.actualFor(state.mediaId?.toLongOrNull()))
-    }
-    var fallbackSource by remember(state.mediaId) {
-        mutableStateOf(CrossProviderPlaybackRuntime.sourceFor(state.mediaId?.toLongOrNull()))
-    }
-    var availability by remember(state.mediaId) {
-        mutableStateOf(SongAudioAvailability.Unknown)
-    }
-
-    LaunchedEffect(state.mediaId) {
-        val songId = state.mediaId?.toLongOrNull() ?: return@LaunchedEffect
-        availability = runCatching { qualityClient.audioAvailability(songId) }
-            .getOrDefault(SongAudioAvailability.Unknown)
-    }
-    LaunchedEffect(state.mediaId, selected) {
-        val songId = state.mediaId?.toLongOrNull() ?: return@LaunchedEffect
-        while (true) {
-            actual = MusicQualityRuntime.actualFor(songId)
-            fallbackSource = CrossProviderPlaybackRuntime.sourceFor(songId)
-            delay(750L)
-        }
-    }
-
-    val displayQuality = actual ?: selected
-    val displayTitle = fallbackSource?.let { "${it.displayName} · ${displayQuality.title}" }
-        ?: displayQuality.title
     val interaction = remember { MutableInteractionSource() }
     val pressed by interaction.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -672,12 +686,10 @@ private fun MeloXQualityChipV3(
                     enabled = supported,
                     text = {
                         Text(
-                            if (quality == selected) "✓ ${quality.title}" else quality.title,
+                            if (quality == selected) "✓ ${quality.displayLabel()}" else quality.displayLabel(),
                         )
                     },
                     onClick = {
-                        selected = quality
-                        actual = null
                         expanded = false
                         PlaybackCommands.changeQuality(context, quality)
                     },
@@ -833,7 +845,7 @@ private fun MeloXVolumeControlV3(state: MeloXPlaybackUiState) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(42.dp)
+            .height(MeloXVolumeRowHeight)
             // ★ 整行一体缩放：滑块与两侧喇叭同步放大，静止态 s==1f 逐像素不变。
             .meloXSliderPressVisual(pressScale),
         verticalAlignment = Alignment.CenterVertically,
@@ -917,6 +929,7 @@ private fun MeloXPageSelectorV3(
     page: MeloXNowPlayingPage,
     onPageSelected: (MeloXNowPlayingPage) -> Unit,
 ) {
+    val haptic = meloXHaptic()
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -925,11 +938,20 @@ private fun MeloXPageSelectorV3(
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        PluginUiEntries(
+            PluginUiSlot.PlayerPage,
+            resource = state.mediaId?.let(com.lladlam.melox.playback.PlaybackTrackIdentity::decode),
+            compact = true,
+            entryLabel = "扩展",
+        )
         CupertinoPageButton(
             kind = CupertinoGlyphKind.Lyrics,
             selected = page == MeloXNowPlayingPage.Lyrics,
             enabled = true,
-            onClick = { onPageSelected(MeloXNowPlayingPage.Lyrics) },
+            onClick = {
+                meloXSelectionHaptic(haptic)
+                onPageSelected(MeloXNowPlayingPage.Lyrics)
+            },
         )
 
         CupertinoPageButton(
@@ -944,7 +966,10 @@ private fun MeloXPageSelectorV3(
                 kind = CupertinoGlyphKind.Queue,
                 selected = page == MeloXNowPlayingPage.Queue,
                 enabled = true,
-                onClick = { onPageSelected(MeloXNowPlayingPage.Queue) },
+                onClick = {
+                    meloXSelectionHaptic(haptic)
+                    onPageSelected(MeloXNowPlayingPage.Queue)
+                },
             )
 
             if (
@@ -1015,7 +1040,15 @@ private fun CupertinoPageButton(
                 scaleY = s
             }
             .clip(CircleShape)
-            .background(Color.White.copy(alpha = backgroundAlpha * 0.16f))
+            .then(
+                if (selected) {
+                    Modifier.meloXScenePageDisc(
+                        surfaceColor = Color.White.copy(alpha = backgroundAlpha * 0.32f),
+                    )
+                } else {
+                    Modifier
+                },
+            )
             .semantics {
                 contentDescription = when (kind) {
                     CupertinoGlyphKind.Lyrics -> "歌词"
@@ -1037,7 +1070,7 @@ private fun CupertinoPageButton(
             modifier = Modifier.size(22.dp),
             color = when {
                 !enabled -> Color.White.copy(alpha = 0.26f)
-                selected -> Color.Black.copy(alpha = 0.68f)
+                selected -> Color.White.copy(alpha = 0.96f)
                 else -> Color.White.copy(alpha = 0.72f)
             },
         )

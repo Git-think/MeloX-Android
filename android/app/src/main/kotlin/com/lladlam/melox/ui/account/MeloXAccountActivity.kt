@@ -10,11 +10,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -41,17 +47,21 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.library.NeteaseLibraryClient
 import com.lladlam.melox.core.library.NeteasePlaylistSummary
 import com.lladlam.melox.core.network.MeloXAccountDetail
+import com.lladlam.melox.core.network.MeloXSearchKind
 import com.lladlam.melox.core.network.MeloXUserPlayRecord
 import com.lladlam.melox.core.network.MeloXUserPlayRecordPeriod
 import com.lladlam.melox.core.network.NeteaseAccountDetailsClient
 import com.lladlam.melox.core.network.NeteaseSocialExtrasClient
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.ui.MeloXBottomContentClearance
+import com.lladlam.melox.ui.collection.MeloXCollectionDetailActivity
+import com.lladlam.melox.ui.search.MeloXSearchLaunchBus
 import com.lladlam.melox.ui.finishMeloXPage
 import com.lladlam.melox.ui.prepareMeloXPageWindow
 import com.lladlam.melox.ui.startMeloXPage
@@ -107,8 +117,8 @@ internal fun AccountHomeScreen(userId: Long, onBack: () -> Unit) {
     val app = context.applicationContext
     val cookie = remember(app) { { NeteaseSessionStore.readCookie(app) } }
     val details = remember(app) { NeteaseAccountDetailsClient(cookie) }
-    val social = remember(app) { NeteaseSocialExtrasClient(cookie) }
-    val library = remember(app) { NeteaseLibraryClient(cookie) }
+    val social = remember(app) { NeteaseSocialExtrasClient(cookie, context = app) }
+    val library = remember(app) { NeteaseLibraryClient(cookie, context = app) }
     val scope = rememberCoroutineScope()
     var profile by rememberRetainedPageState(userId) { mutableStateOf<MeloXAccountDetail?>(null) }
     var playlists by rememberRetainedPageState(userId) { mutableStateOf<List<NeteasePlaylistSummary>>(emptyList()) }
@@ -126,6 +136,7 @@ internal fun AccountHomeScreen(userId: Long, onBack: () -> Unit) {
         val generation = rankGeneration + 1
         rankGeneration = generation
         period = requested
+        records = emptyList()
         loading = true
         error = null
         runCatching { social.userPlayRecords(userId, requested) }
@@ -204,6 +215,64 @@ internal fun AccountHomeScreen(userId: Long, onBack: () -> Unit) {
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
+            if (loading && records.isEmpty()) {
+                item(key = "rank-loading") {
+                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
+                        CircularProgressIndicator()
+                    }
+                }
+            } else if (records.isEmpty() && error == null) {
+                item(key = "rank-empty") {
+                    Text(stringResource(R.string.player_rank_empty), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            val overview = buildAccountListeningOverview(records)
+            if (!overview.isEmpty) {
+                item(key = "overview-title") {
+                    Column(
+                        Modifier.fillMaxWidth().padding(top = 12.dp, start = 4.dp, end = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Text(stringResource(R.string.profile_overview_title), fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        val songs = stringResource(R.string.player_track_count, overview.totalTracks)
+                        // Missing play counts are decoded as zero. Avoid reporting a partial total.
+                        val summary = if (records.all { it.playCount > 0 }) {
+                            songs + " · " + stringResource(R.string.player_play_count, overview.totalPlays)
+                        } else songs
+                        Text(
+                            summary,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+                item(key = "overview-bento") {
+                    AccountListeningOverviewGrid(
+                        overview = overview,
+                        onPlayTracks = { startId ->
+                            PlaybackCommands.playQueue(context, records.map(MeloXUserPlayRecord::song), startId)
+                        },
+                        onOpenArtist = { artist ->
+                            val id = artist.artistId
+                            if (id != null && id > 0L) {
+                                MeloXCollectionDetailActivity.launchArtist(context, id)
+                            } else {
+                                MeloXSearchLaunchBus.post(artist.name, MeloXSearchKind.Artists)
+                                onBack()
+                            }
+                        },
+                        onOpenAlbum = { album ->
+                            val id = album.albumId
+                            if (id != null && id > 0L) {
+                                MeloXCollectionDetailActivity.launchAlbum(context, id)
+                            } else {
+                                MeloXSearchLaunchBus.post(album.name, MeloXSearchKind.Albums)
+                                onBack()
+                            }
+                        },
+                    )
+                }
+            }
             records.take(100).forEachIndexed { index, record ->
                 item(key = "rank-${period.name}-${record.song.id}") {
                     AccountRankRow(index, record) {
@@ -222,6 +291,180 @@ internal fun AccountHomeScreen(userId: Long, onBack: () -> Unit) {
                     AccountPlaylistRow(playlist) { selectedPlaylist = playlist }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AccountListeningOverviewGrid(
+    overview: AccountListeningOverview,
+    onPlayTracks: (Long) -> Unit,
+    onOpenArtist: (AccountTopArtist) -> Unit,
+    onOpenAlbum: (AccountTopAlbum) -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (overview.topArtists.isNotEmpty() || overview.topAlbums.isNotEmpty()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                overview.topArtists.firstOrNull()?.let { leadArtist ->
+                    AccountCollageSummaryCard(
+                        title = stringResource(R.string.profile_top_artists),
+                        headline = leadArtist.name,
+                        subtitle = overview.topArtists.take(3).joinToString(" · ") { it.name },
+                        artworks = overview.topArtists.mapNotNull { it.artworkUrl }.distinct().take(4),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenArtist(leadArtist) },
+                    )
+                }
+                overview.topAlbums.firstOrNull()?.let { leadAlbum ->
+                    AccountCollageSummaryCard(
+                        title = stringResource(R.string.profile_top_albums),
+                        headline = leadAlbum.name,
+                        subtitle = overview.topAlbums.take(3).joinToString(" · ") { it.name },
+                        artworks = overview.topAlbums.mapNotNull { it.artworkUrl }.distinct().take(4),
+                        modifier = Modifier.weight(1f),
+                        onClick = { onOpenAlbum(leadAlbum) },
+                    )
+                }
+            }
+        }
+
+        if (overview.topTracks.isNotEmpty()) {
+            MeloXGlassCard(Modifier.fillMaxWidth()) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(stringResource(R.string.profile_top_tracks), fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+                        Text(
+                            stringResource(R.string.profile_tap_to_play),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        overview.topTracks.take(4).forEach { record ->
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { onPlayTracks(record.song.id) },
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                AsyncImage(
+                                    model = thumbnailArtwork(record.song.artworkUrl),
+                                    contentDescription = record.song.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                                )
+                                Text(
+                                    record.song.name,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    record.song.artists,
+                                    fontSize = 10.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        repeat((4 - overview.topTracks.size.coerceAtMost(4)).coerceAtLeast(0)) {
+                            Spacer(Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun AccountCollageSummaryCard(
+    title: String,
+    headline: String,
+    subtitle: String,
+    artworks: List<String>,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    MeloXGlassCard(modifier = modifier, onClick = onClick) {
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary,
+                fontWeight = FontWeight.SemiBold,
+            )
+            val slots = List(4) { index -> artworks.getOrNull(index) ?: artworks.firstOrNull() }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    AccountCollageCell(slots[0], Modifier.weight(1f).fillMaxSize())
+                    AccountCollageCell(slots[1], Modifier.weight(1f).fillMaxSize())
+                }
+                Row(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
+                    AccountCollageCell(slots[2], Modifier.weight(1f).fillMaxSize())
+                    AccountCollageCell(slots[3], Modifier.weight(1f).fillMaxSize())
+                }
+            }
+            Text(
+                headline,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 15.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun AccountCollageCell(url: String?, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier.background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)),
+    ) {
+        if (!url.isNullOrBlank()) {
+            AsyncImage(
+                model = url,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 }
@@ -249,7 +492,7 @@ private fun AccountHero(profile: MeloXAccountDetail, playlistCount: Int) {
             Row(Modifier.fillMaxWidth().padding(top = 5.dp)) {
                 AccountMetric(profile.follows, stringResource(R.string.account_following), Modifier.weight(1f))
                 AccountMetric(profile.followers, stringResource(R.string.account_followers), Modifier.weight(1f))
-                AccountMetric(profile.playlistCount.takeIf { it > 0 } ?: playlistCount, stringResource(R.string.account_playlists), Modifier.weight(1f))
+                AccountMetric(playlistCount, stringResource(R.string.account_playlists), Modifier.weight(1f))
             }
         }
     }
@@ -268,12 +511,14 @@ private fun AccountRankRow(index: Int, record: MeloXUserPlayRecord, onClick: () 
     MeloXGlassCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${index + 1}", modifier = Modifier.size(30.dp), fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-            AsyncImage(record.song.artworkUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
+            AsyncImage(thumbnailArtwork(record.song.artworkUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.size(48.dp).clip(RoundedCornerShape(10.dp)))
             Column(Modifier.weight(1f).padding(start = 11.dp)) {
                 Text(record.song.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(record.song.artists, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            Text(stringResource(R.string.player_play_count, record.playCount), style = MaterialTheme.typography.labelMedium)
+            if (record.playCount > 0) {
+                Text(stringResource(R.string.player_play_count, record.playCount), style = MaterialTheme.typography.labelMedium)
+            }
         }
     }
 }
@@ -282,7 +527,7 @@ private fun AccountRankRow(index: Int, record: MeloXUserPlayRecord, onClick: () 
 private fun AccountPlaylistRow(playlist: NeteasePlaylistSummary, onClick: () -> Unit) {
     MeloXGlassCard(Modifier.fillMaxWidth(), onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            AsyncImage(playlist.coverUrl, null, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(11.dp)))
+            AsyncImage(thumbnailArtwork(playlist.coverUrl), null, contentScale = ContentScale.Crop, modifier = Modifier.size(54.dp).clip(RoundedCornerShape(11.dp)))
             Column(Modifier.weight(1f).padding(start = 12.dp)) {
                 Text(playlist.name, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(stringResource(R.string.player_track_count, playlist.trackCount), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

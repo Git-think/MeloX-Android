@@ -14,9 +14,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.lladlam.melox.core.remoteconfig.MeloXRemoteNotice
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXSystemColors
 
 @Composable
@@ -29,7 +29,7 @@ fun MeloXRemoteNoticeDialog(
         "warning" -> "兼容性提醒" to Color(0xFFFF9F0A)
         else -> "音乐源通知" to MeloXSystemColors.Blue
     }
-    MeloXGlassDialog(visible = true, onDismiss = onAcknowledge) {
+    MeloXAlertDialog(visible = true, onDismiss = onAcknowledge, title = notice.title) { close ->
         Text(
             text = level,
             modifier = Modifier
@@ -40,11 +40,6 @@ fun MeloXRemoteNoticeDialog(
             fontWeight = FontWeight.SemiBold,
         )
         Text(
-            text = notice.title,
-            modifier = Modifier.padding(top = 12.dp),
-            style = MaterialTheme.typography.titleLarge,
-        )
-        Text(
             text = notice.message,
             modifier = Modifier.padding(top = 9.dp),
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = .68f),
@@ -53,7 +48,7 @@ fun MeloXRemoteNoticeDialog(
         )
         Column(Modifier.fillMaxWidth().padding(top = 18.dp)) {
             MeloXGlassButton(
-                onClick = onAcknowledge,
+                onClick = { close(onAcknowledge) },
                 modifier = Modifier.fillMaxWidth(),
                 style = MeloXGlassButtonStyle.BorderedProminent,
             ) { Text("我知道了") }

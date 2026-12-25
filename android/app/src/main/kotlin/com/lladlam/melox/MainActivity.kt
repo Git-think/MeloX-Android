@@ -52,6 +52,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity(), MeloXDetailPageOwner {
     override val detailPaneState = MeloXDetailPaneState()
     private var openNowPlayingRequest by mutableIntStateOf(0)
+    private var openRecognitionRequest by mutableIntStateOf(0)
     private var clipboardLinkRequest by mutableStateOf<String?>(null)
     private var playbackConnectionEnabled by mutableStateOf(false)
     private var lastClipboardText: String? = null
@@ -62,7 +63,52 @@ class MainActivity : ComponentActivity(), MeloXDetailPageOwner {
     private val floatingLyricsPipHandler: (com.lladlam.melox.playback.MeloXPlaybackService) -> Boolean =
         { service -> requestFloatingLyricsPip(service) }
 
-    /** Installs the service → PiP bridge used by the notification's floating-lyrics action. */
+    internal var openingTouch: com.lladlam.melox.ui.player.sheet.OpeningTouch? = null
+
+    private var deliveredDown = false
+    private var discardStream = false
+
+    override fun dispatchTouchEvent(ev: android.view.MotionEvent): Boolean {
+        val action = ev.actionMasked
+        val down = action == android.view.MotionEvent.ACTION_DOWN
+        val end = action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL
+        val guard = openingTouch
+        if (down) {
+            deliveredDown = false
+            discardStream = false
+        }
+        // DOWN may have hit the outgoing page before the sheet acquired its anchor.
+        // Cancel its recognizer rather than letting UP click an obscured row.
+        if (deliveredDown && !down && guard?.opening == true) {
+            deliveredDown = false
+            discardStream = true
+            val cancel = android.view.MotionEvent.obtain(ev)
+            try {
+                cancel.action = android.view.MotionEvent.ACTION_CANCEL
+                super.dispatchTouchEvent(cancel)
+            } finally { cancel.recycle() }
+            android.util.Log.i("MeloXSheet", "opening: cancelled outgoing stream")
+        }
+        if (discardStream || guard?.dispatch(ev) == true) return true
+        val offset = guard?.playerOffset
+        if (offset != null) {
+            // Same DOWN/UP, pointer ids, timestamps and history. No synthetic click,
+            // no forwarding through the still-moving page to the underlying list.
+            val mapped = android.view.MotionEvent.obtain(ev)
+            try {
+                mapped.offsetLocation(offset.x, offset.y)
+                super.dispatchTouchEvent(mapped)
+            } finally {
+                mapped.recycle()
+                if (end) guard.cancel()
+            }
+            return true
+        }
+        if (down) deliveredDown = true
+        if (end) deliveredDown = false
+        return super.dispatchTouchEvent(ev)
+    }
+
     private fun requestFloatingLyricsPip(service: com.lladlam.melox.playback.MeloXPlaybackService): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         if (isInPictureInPictureMode) {
@@ -136,7 +182,9 @@ class MainActivity : ComponentActivity(), MeloXDetailPageOwner {
                      Box(Modifier.fillMaxSize().alpha(pageAlpha)) {
                         mainPageState.SaveableStateProvider("main") {
                          MeloXApp(
+                            touchHost = this@MainActivity,
                             openNowPlayingRequest = openNowPlayingRequest,
+                            openRecognitionRequest = openRecognitionRequest,
                             clipboardLinkRequest = clipboardLinkRequest,
                             onClipboardLinkConsumed = { clipboardLinkRequest = null },
                             playbackConnectionEnabled = playbackConnectionEnabled,
@@ -307,14 +355,17 @@ class MainActivity : ComponentActivity(), MeloXDetailPageOwner {
     }
 
     private fun consumePlaybackIntent(intent: Intent?) {
-        if (intent?.action == ACTION_OPEN_NOW_PLAYING) {
-            openNowPlayingRequest += 1
+        when (intent?.action) {
+            ACTION_OPEN_NOW_PLAYING -> openNowPlayingRequest += 1
+            ACTION_OPEN_RECOGNITION -> openRecognitionRequest += 1
         }
     }
 
     companion object {
         const val ACTION_OPEN_NOW_PLAYING =
             "com.lladlam.melox.action.OPEN_NOW_PLAYING"
+        const val ACTION_OPEN_RECOGNITION =
+            "com.lladlam.melox.action.OPEN_RECOGNITION"
         /** Cold starts within this window of the last backgrounding are treated as returns, not fresh launches. */
         private const val RETURN_FROM_BACKGROUND_WINDOW_MS = 15L * 60L * 1000L
     }

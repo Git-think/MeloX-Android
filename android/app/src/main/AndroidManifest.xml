@@ -7,9 +7,15 @@
          MeloX only invokes them behind runtime guards (HyperOsFocusBridge on
          Android 8.1 + HyperOS 3; SuperLyricHelper.isAvailable() + a
          LinkageError catch around every call), so the app can safely keep
-         its existing API 24 fallback support. -->
+         its existing API 24 fallback support.
+
+         Glasmio's AARs declare API 31 and its sfcompose icon dependency
+         declares API 28. MeloX composes Glasmio menus only on Android 12+;
+         the Android 7-11 branch keeps the original dropdown and never
+         composes or executes those classes, so overriding their library
+         minSdk is safe here. -->
     <uses-sdk
-        tools:overrideLibrary="com.xzakota.hyper.notification.focus,com.hchen.superlyricapi" />
+        tools:overrideLibrary="com.xzakota.hyper.notification.focus,com.hchen.superlyricapi,io.github.neoruaa.glasmio.ui,io.github.neoruaa.glasmio.glass,io.github.neoruaa.glasmio.core,io.github.neoruaa.glasmio.icons,com.nevoit.sfcompose.library" />
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-feature android:name="android.hardware.usb.host" android:required="false" />
@@ -21,6 +27,7 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
@@ -97,13 +104,17 @@
             android:exported="true"
             android:permission="android.permission.DUMP" />
 
+        <meta-data
+            android:name="android.app.shortcuts"
+            android:resource="@xml/shortcuts" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
             android:alwaysRetainTaskState="true"
             android:resizeableActivity="true"
             android:supportsPictureInPicture="true"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden">
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -177,6 +188,11 @@
         <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true" />
 
         <service
+            android:name=".core.recognition.MeloXRecognitionCaptureService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <service
             android:name=".playback.MeloXPlaybackService"
             android:exported="true"
             android:foregroundServiceType="mediaPlayback|specialUse">
@@ -187,6 +203,17 @@
                 <action android:name="androidx.media3.session.MediaSessionService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
+            <!--
+                vivo OriginOS: com.vivo.musicwidgetmix only routes a player through its
+                lyric-aware CooperateController when the player exposes a MediaBrowserService
+                with this action. Without it the host falls back to a plain MediaSession
+                controller that never reads lyric extras, so the music card, lock screen and
+                island show no lyrics. The host caches the package list at startup, so a
+                reboot (or a musicwidgetmix restart) is required after the first install.
+            -->
+            <intent-filter>
+                <action android:name="com.vivo.musicwidgetmix.support.service" />
+            </intent-filter>
         </service>
 
         <service
@@ -196,6 +223,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Shows the currently playing lyric in a user-enabled overlay." />
+        </service>
+
+        <service
+            android:name=".platform.floating.MeloXStatusBarLyricsService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Status-bar lyrics overlay with per-character highlighting." />
         </service>
 
         <!-- 小米超级岛：服务类已随 b67a94c 摘入，此处补声明（暂未在播放服务里接线）。 -->

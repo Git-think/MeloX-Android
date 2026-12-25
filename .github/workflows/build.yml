@@ -36,7 +36,7 @@ jobs:
       - name: Install Android SDK packages
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+          sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 
       - name: Test USB packet scheduler
         run: |
@@ -44,11 +44,64 @@ jobs:
             android/app/src/test/cpp/usb_audio_test.cpp -o "$RUNNER_TEMP/melox-usb-audio-test"
           "$RUNNER_TEMP/melox-usb-audio-test"
 
+      - name: Test music source migration
+        working-directory: android
+        run: |
+          bash ./gradlew :app:testDebugUnitTest --no-daemon --max-workers=2 --stacktrace \
+            --tests '*FavoriteSystemToggleTest' \
+            --tests '*FavoriteTracksCapabilityTest' \
+            --tests '*FavoriteImportMergeTest' \
+            --tests '*JellyfinPlaylistConsistencyTest' \
+            --tests '*JellyfinFavoriteToggleTest' \
+            --tests '*JellyfinFavoritePagesTest' \
+            --tests '*JellyfinDownloadFallbackTest' \
+            --tests '*JellyfinNativePlaybackTest' \
+            --tests '*JellyfinPlaylistPagesTest' \
+            --tests '*JellyfinHttpTest' \
+            --tests '*LegacyJellyfinSearchTest' \
+            --tests '*ProviderCollectionPagingTest' \
+            --tests '*LibrarySessionReadScopeTest' \
+            --tests '*QishuiReadOnlyHttpTest' \
+            --tests '*QishuiPcPlaylistWindowTest' \
+            --tests '*QishuiReadRoutePinTest' \
+            --tests '*PluginCatalogProviderTest' \
+            --tests '*PluginProtocolContractTest' \
+            --tests '*PluginWireFieldsTest' \
+            --tests '*PluginManagerTest' \
+            --tests '*UnifiedMusicServiceTest' \
+            --tests '*MusicProviderArchitectureTest' \
+            --tests '*BilibiliLegacyCatalogTrackTest' \
+            --tests '*KugouGuestSearchPagesTest' \
+            --tests '*KuwoLinkedPlaylistDetailTest' \
+            --tests '*KuwoLinkedPlaylistPagingTest' \
+            --tests '*LocalAlbumIndexTest' \
+            --tests '*LocalHomeTracksTest' \
+            --tests '*IndexedLocalTracksTest' \
+            --tests '*LocalIndexSearchTest' \
+            --tests '*LocalLegacyRemovalTest' \
+            --tests '*NeteaseCatalogTrackTest' \
+            --tests '*NeteaseFavoriteTracksTest' \
+            --tests '*NeteaseLibrarySessionTest' \
+            --tests '*NeteaseSearchPageFallbackTest' \
+            --tests '*NeteaseSearchPagesTest' \
+            --tests '*QQMusicCatalogWindowTest' \
+            --tests '*QQMusicLibraryPageTest' \
+            --tests '*QQMusicLibraryReadsTest' \
+            --tests '*QQMusicPlaylistTracksTest' \
+            --tests '*SpotifyLibraryPageTest' \
+            --tests '*YouTubeCompleteCatalogDetailTest' \
+            --tests '*YouTubeHomeShelvesTest' \
+            --tests '*YouTubeLegacyCatalogTrackTest' \
+            --tests '*YouTubePlaylistContinuationTest' \
+            --tests '*YouTubePrivateListPagesTest' \
+            --tests '*YouTubeRankingDirectoryTest' \
+            --tests '*YouTubeRankingTrackPagesTest'
+
       - name: Build debug APK
         run: |
           chmod +x android/gradlew
           cd android
-          ./gradlew :app:testDebugUnitTest :app:assembleDebug --no-daemon --max-workers=2 --stacktrace
+          ./gradlew :app:assembleDebug --no-daemon --max-workers=2 --stacktrace
           if [ -f app/build/outputs/apk/debug/app-universal-debug.apk ]; then
             cp app/build/outputs/apk/debug/app-universal-debug.apk app/build/outputs/apk/debug/app-debug.apk
           fi

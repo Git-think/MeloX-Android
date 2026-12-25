@@ -89,6 +89,7 @@ Promise/storage IPC、无 fetch/Java、watchdog 后重绑、Keystore 多账号/�
 `MELOX_RC_CATALOG` 指向上面 CLI 打出的签名 catalog 包；路径可自行设置，私钥应为一次性测试
 密钥。脚本仅在 Debug app 的 cache 中暂存公开插件包；runner 使用 sandbox 存储执行实际包的
 全部 12 能力调用，结束删除测试副本，不改用户收藏或账号。缺少该变量时输出 NOT_RUN。
+`MELOX_RC_LOCAL` 指向发布的 `melox-local-0.1.3.0.melox-plugin`。设备用例使用独立的本地媒体索引，检查导入、启用、播放解析、缓存歌词、收藏、歌单、停用及卸载重装后的数据读取。实际媒体文件播放另行验收。
 `MELOX_RC_ONLINE=1` 执行公开 PNG/WAV 的 Coil 和 Media3 测试；默认不请求网络。
 历史一批的 catalog/online 开关已在 API35执行通过，包括协程取消后的立即重绑定。
 后续新增 faults/wireFields/appService/oauthOrigin 开关须分别看最新验证记录，不能沿用历史 PASS。

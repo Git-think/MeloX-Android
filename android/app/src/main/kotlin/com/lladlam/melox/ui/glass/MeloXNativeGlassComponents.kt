@@ -1,5 +1,6 @@
 package com.lladlam.melox.ui.glass
 
+import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clip
@@ -32,6 +33,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.Text
 import androidx.compose.ui.graphics.SolidColor
+import io.github.neoruaa.glasmio.ui.GlasmioSwitch
+import io.github.neoruaa.glasmio.ui.GlasmioTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -49,6 +52,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as colorLerp
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -56,6 +61,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -129,6 +135,13 @@ fun MeloXGlassButton(
         MeloXGlassButtonStyle.Destructive -> MeloXSystemColors.Red
         else -> MaterialTheme.colorScheme.onSurface
     }
+    val dialogBackdrop = LocalDialogGlass.current
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && dialogBackdrop != null) {
+        CompositionLocalProvider(LocalContentColor provides contentColor) {
+            DialogGlassButton(dialogBackdrop, onClick, modifier, enabled, buttonSurface, content)
+        }
+        return
+    }
     Row(
         modifier = modifier
             .meloXGlassSurface(
@@ -147,8 +160,8 @@ fun MeloXGlassButton(
                 role = Role.Button,
                 onClick = onClick,
             )
-             .then(if (enabled && !MeloXSettingsRuntime.frostedGlassEnabled) interactiveHighlight.modifier else Modifier)
-             .then(if (enabled && !MeloXSettingsRuntime.frostedGlassEnabled) interactiveHighlight.gestureModifier else Modifier)
+             .then(if (enabled && !meloXChromeFrosted()) interactiveHighlight.modifier else Modifier)
+             .then(if (enabled && !meloXChromeFrosted()) interactiveHighlight.gestureModifier else Modifier)
             .padding(contentPadding),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -186,7 +199,12 @@ fun MeloXGlassIconButton(
     }
 }
 
-/** Compact iOS-style switch used by settings and provider controls. */
+/**
+ * Compact iOS-style switch used by settings and provider controls.
+ *
+ * Android 12+ 走 Glasmio 的原生 control-lens（按压形变 + 折射都在库内），
+ * 12 以下保留本文件里的手写实现。
+ */
 @Composable
 fun MeloXGlassToggle(
     checked: Boolean,
@@ -194,8 +212,29 @@ fun MeloXGlassToggle(
     enabled: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
+    if (MeloXGlasmioComponents.switchEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        GlasmioSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = modifier,
+            enabled = enabled,
+        )
+    } else {
+        MeloXLegacyGlassToggle(checked, onCheckedChange, enabled, modifier)
+    }
+}
+
+@Composable
+private fun MeloXLegacyGlassToggle(
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
     val dark = isMeloXDarkTheme()
-    val accent = if (dark) Color(0xFF30D158) else Color(0xFF34C759)
+    val accent = if (com.lladlam.melox.ui.settings.MeloXSettingsRuntime.accentHex.isNotBlank()) {
+        com.lladlam.melox.ui.theme.meloXAccent()
+    } else if (dark) Color(0xFF30D158) else Color(0xFF34C759)
     val track = if (dark) Color(0xFF787880).copy(alpha = 0.36f) else Color(0xFF787878).copy(alpha = 0.20f)
     val density = androidx.compose.ui.platform.LocalDensity.current
     val haptics = LocalHapticFeedback.current
@@ -362,12 +401,24 @@ fun MeloXGlassToggle(
     }
 }
 
+/**
+ * Glass text field.
+ *
+ * Android 12+ 走 Glasmio 的原生输入框（自带材质与聚焦反馈）；两种情况仍用本文件
+ * 的手写实现：
+ * ① Android 11 及以下；
+ * ② 调用方传了 `leadingContent`（Glasmio 的输入框只有 trailing 槽，把图标塞在胶囊
+ *    外面会错位 —— 搜索框那种「左放大镜」的形态继续用旧实现）。
+ *
+ * ⚠ 占位符是**字符串**而不是 composable：库只收字符串。调用方要给占位文字上色 /
+ *   多行的，请改用 `placeholderText` 之外的排版（或直接放弃自定义样式）。
+ */
 @Composable
 fun MeloXGlassTextField(
     value: String,
     onValueChange: (String) -> Unit,
     modifier: Modifier = Modifier,
-    placeholder: @Composable (() -> Unit)? = null,
+    placeholder: String? = null,
     leadingContent: @Composable (() -> Unit)? = null,
     trailingContent: @Composable (() -> Unit)? = null,
     enabled: Boolean = true,
@@ -377,6 +428,64 @@ fun MeloXGlassTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    /**
+     * 外层已经有一块玻璃面（例如搜索栏自己画了胶囊）时传 false：否则会套两层材质。
+     */
+    useGlasmioMaterial: Boolean = true,
+    inputFocusRequester: FocusRequester? = null,
+) {
+    val useGlasmio = MeloXGlasmioComponents.textFieldEnabled && useGlasmioMaterial &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+        androidx.compose.ui.platform.LocalView.current.isHardwareAccelerated &&
+        leadingContent == null && inputFocusRequester == null
+    if (useGlasmio) {
+        GlasmioTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            placeholder = placeholder.orEmpty(),
+            enabled = enabled,
+            trailing = trailingContent,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+        )
+    } else {
+        MeloXLegacyGlassTextField(
+            value = value,
+            onValueChange = onValueChange,
+            modifier = modifier,
+            placeholder = placeholder,
+            leadingContent = leadingContent,
+            trailingContent = trailingContent,
+            enabled = enabled,
+            singleLine = singleLine,
+            textStyle = textStyle,
+            visualTransformation = visualTransformation,
+            keyboardOptions = keyboardOptions,
+            keyboardActions = keyboardActions,
+            onFocusChanged = onFocusChanged,
+            inputFocusRequester = inputFocusRequester,
+        )
+    }
+}
+
+@Composable
+private fun MeloXLegacyGlassTextField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String? = null,
+    leadingContent: @Composable (() -> Unit)? = null,
+    trailingContent: @Composable (() -> Unit)? = null,
+    enabled: Boolean = true,
+    singleLine: Boolean = true,
+    textStyle: TextStyle = TextStyle.Default,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
+    keyboardActions: KeyboardActions = KeyboardActions.Default,
+    onFocusChanged: ((Boolean) -> Unit)? = null,
+    inputFocusRequester: FocusRequester? = null,
 ) {
     // ⚠ 深色模式可读性：`textStyle` 默认值是 `TextStyle.Default`，它的 color 是
     // `Color.Unspecified`，BasicTextField 解析不到主题色时文字会掉成黑色 ——
@@ -416,10 +525,20 @@ fun MeloXGlassTextField(
             keyboardActions = keyboardActions,
             modifier = Modifier
                 .weight(1f)
+                .then(if (inputFocusRequester != null) Modifier.focusRequester(inputFocusRequester) else Modifier)
                 .onFocusChanged { onFocusChanged?.invoke(it.isFocused) },
             decorationBox = { innerTextField ->
                 Box(contentAlignment = Alignment.CenterStart) {
-                    if (value.isBlank()) placeholder?.invoke()
+                    if (value.isBlank() && !placeholder.isNullOrBlank()) {
+                        Text(
+                            text = placeholder,
+                            maxLines = if (singleLine) 1 else Int.MAX_VALUE,
+                            overflow = TextOverflow.Ellipsis,
+                            style = resolvedTextStyle.merge(
+                                TextStyle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = .42f)),
+                            ),
+                        )
+                    }
                     innerTextField()
                 }
             },

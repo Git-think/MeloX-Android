@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.plugin
 
+import com.lladlam.melox.core.music.model.MeloXTrackJson
 import com.lladlam.melox.core.music.model.SourceId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
@@ -22,4 +23,18 @@ class PluginResultValidatorTest {
         assertThrows(IllegalArgumentException::class.java) { PluginResultValidator.validateUrlSyntax("file:///etc/passwd") }
         assertThrows(IllegalArgumentException::class.java) { PluginResultValidator.validateUrlSyntax("https://user:pass@example.com/") }
     }
+
+    @Test fun albumTrackIdSurvivesTrackPersistenceWithoutNumericCoercion() {
+        val input = """{"page":1,"pageSize":1,"hasMore":false,"items":[{"id":"hash","title":"Song","artists":[{"name":"Artist"}],"isrc":"USABC2401234","albumTrackId":"9007199254740993"}]}"""
+        PluginWireContract.check("search", input)
+        val track = PluginResultValidator.search(source, input).tracks.single()
+        assertEquals("9007199254740993", track.albumTrackId)
+        assertEquals("USABC2401234", track.isrc)
+        assertEquals(track.isrc, MeloXTrackJson.decode(MeloXTrackJson.encode(track))?.isrc)
+        assertEquals(track.albumTrackId, MeloXTrackJson.decode(MeloXTrackJson.encode(track))?.albumTrackId)
+        assertThrows(IllegalArgumentException::class.java) {
+            PluginWireContract.check("search", input.replace("\"9007199254740993\"", "42"))
+        }
+    }
+
 }

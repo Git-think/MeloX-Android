@@ -26,11 +26,12 @@ internal object PluginRcWireChecks {
         values.put("accountSummary", models.getJSONObject("account"))
         values.put("authenticationStatus", JSONObject().put("type", "signedIn").put("account", models.getJSONObject("account")))
         values.put("favoriteState", true).put("writeAcknowledgement", JSONObject.NULL)
+        values.getJSONObject("playlistDetail").put("memberIds", JSONArray().put("member/1"))
         val methods = fixture.getJSONObject("methods")
         check(methods.keys().asSequence().toSet() == PluginCapability.entries.flatMap { it.methods }.toSet())
         val manifest = PluginManifestParser.parse(JSONObject().put("id", "org.melox.rc.wire-fields." + java.util.UUID.randomUUID().toString().replace("-", "")).put("name", "Wire fields")
             .put("version", "1.0.0").put("apiVersion", 1).put("entry", "index.js")
-            .put("capabilities", JSONArray(PluginCapability.entries.map { it.wireName })).put("networkDomains", JSONArray().put("example.com"))
+            .put("capabilities", JSONArray(PluginCapability.entries.filterNot { it == PluginCapability.LocalMedia }.map { it.wireName })).put("networkDomains", JSONArray().put("example.com"))
             .put("authentication", JSONObject().put("type", "apiToken").put("header", "Authorization").put("prefix", "Bearer ")
                 .put("domains", JSONArray().put("example.com"))).toString())
         val script = "const values=$values;const methods=$methods;globalThis.meloxPlugin={};" +
@@ -44,7 +45,7 @@ internal object PluginRcWireChecks {
         try {
             val account = vault.importToken("Synthetic RC", "synthetic-wire-fixture", requireNotNull(manifest.authentication))
             vault.activate(account.id)
-            PluginRuntime(sandbox, PluginArchiveReader.Package(manifest, script)).use { runtime ->
+            fixtureRuntime(sandbox, PluginArchiveReader.Package(manifest, script)).use { runtime ->
                 for (method in methods.keys()) {
                     val raw = runtime.invoke(method)
                     PluginWireContract.check(method, raw)
@@ -61,6 +62,9 @@ internal object PluginRcWireChecks {
                 check(playlist.description == "Description" && playlist.creatorName == "Creator")
                 check(provider.searchPlaylists("Playlist", 1, 10).items.single().id == playlist.id)
                 check(provider.playlistDetail(playlist, 1, 10).tracks.single().id == track.id)
+                val writable = provider.writablePlaylists(1, 10).items.single()
+                check(writable.id == playlist.id && writable.isEditable == true)
+                provider.addTrackToPlaylist(track, writable)
                 val album = provider.searchAlbums("Album", 1, 10).items.single()
                 check(album.releaseDate == "2026-11-05" && album.artists.single().id?.value == "artist")
                 check(provider.albumDetail(album, 1, 10).tracks.single().id == track.id)
@@ -83,7 +87,7 @@ internal object PluginRcWireChecks {
                 val lyric = provider.lyrics(track).lines.single()
                 check(lyric.text == "Text" && lyric.translation == "Translation" && lyric.romanization == "Romanization")
             }
-            evidence += "PASS shared full-field fixture: all API-v1 methods preserve raw fields through isolated QuickJS and all 12 Capability Provider mappings execute (not UI/network acceptance)"
+            evidence += "PASS shared full-field fixture: all API-v1 methods preserve raw fields through isolated QuickJS and catalog, playlist write and playback Provider mappings execute (not UI/network acceptance)"
         } finally { vault.clear(); root.deleteRecursively(); file.delete() }
     }
 

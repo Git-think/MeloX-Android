@@ -14,11 +14,9 @@ class MeloXRemoteConfigVerifierTest {
         assertEquals(7, verified.config.configVersion)
         assertTrue(verified.config.appliesTo(11))
         assertTrue(verified.config.appliesTo(28))
-        // The published envelope order is authoritative; local defaults append missing providers.
-        assertEquals(
-            listOf("qq_music", "bilibili", "youtube_music", "netease", "kugou_lite", "qishui", "kuwo", "jellyfin"),
-            verified.config.fallback.order,
-        )
+        val configuredSupportedOrder = listOf("qq_music", "bilibili")
+        val appendedDefaults = MeloXRemoteConfigDefaults.FallbackOrder.filterNot { it in configuredSupportedOrder }
+        assertEquals(configuredSupportedOrder + appendedDefaults, verified.config.fallback.order)
     }
 
     @Test(expected = IllegalArgumentException::class)

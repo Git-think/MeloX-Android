@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
 import com.lladlam.melox.core.network.MeloXCloudPage
@@ -54,14 +55,13 @@ import com.lladlam.melox.core.network.MeloXCloudSong
 import com.lladlam.melox.core.network.NeteaseUniversalSearchClient
 import com.lladlam.melox.playback.PlaybackCommands
 import com.lladlam.melox.ui.MeloXBottomContentClearance
+import com.lladlam.melox.ui.glass.MeloXAlertDialog
 import com.lladlam.melox.ui.glass.MeloXGlassButton
 import com.lladlam.melox.ui.glass.MeloXGlassButtonStyle
-import com.lladlam.melox.ui.glass.MeloXGlassDialog
 import com.lladlam.melox.ui.glass.MeloXShapes
 import com.lladlam.melox.ui.glass.MeloXSwipeAction
 import com.lladlam.melox.ui.glass.MeloXSwipeActionRow
 import com.lladlam.melox.ui.glass.MeloXSymbol
-import com.lladlam.melox.ui.glass.MeloXTypography
 import com.lladlam.melox.ui.glass.MeloXIosTopBar
 import com.lladlam.melox.ui.glass.meloXContentSurface
 import com.lladlam.melox.ui.glass.meloXLiquidButton
@@ -80,7 +80,7 @@ fun MeloXCloudMusicScreen(
     val context = LocalContext.current
     val app = context.applicationContext
     val client = remember(app) {
-        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) })
+        NeteaseUniversalSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(app) }, context = app)
     }
     val scope = rememberCoroutineScope()
     var values by rememberRetainedPageState { mutableStateOf<List<MeloXCloudSong>>(emptyList()) }
@@ -209,11 +209,11 @@ fun MeloXCloudMusicScreen(
     }
 
     uploadError?.let { message ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { uploadError = null },
-        ) {
-            Text(stringResource(R.string.cloud_upload_failed), style = MeloXTypography.title2)
+            title = stringResource(R.string.cloud_upload_failed),
+        ) { close ->
             Text(
                 message,
                 modifier = Modifier.padding(top = 8.dp),
@@ -224,7 +224,7 @@ fun MeloXCloudMusicScreen(
                 horizontalArrangement = Arrangement.End,
             ) {
                 MeloXGlassButton(
-                    onClick = { uploadError = null },
+                    onClick = { close { uploadError = null } },
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text(stringResource(R.string.action_done)) }
             }
@@ -232,11 +232,11 @@ fun MeloXCloudMusicScreen(
     }
 
     pendingDelete?.let { target ->
-        MeloXGlassDialog(
+        MeloXAlertDialog(
             visible = true,
             onDismiss = { pendingDelete = null },
-        ) {
-            Text(stringResource(R.string.cloud_delete_title), style = MeloXTypography.title2)
+            title = stringResource(R.string.cloud_delete_title),
+        ) { close ->
             Text(
                 stringResource(R.string.cloud_delete_body, target.song.name),
                 modifier = Modifier.padding(top = 8.dp),
@@ -247,32 +247,34 @@ fun MeloXCloudMusicScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 MeloXGlassButton(
-                    onClick = { pendingDelete = null },
+                    onClick = { close { pendingDelete = null } },
                     modifier = Modifier.weight(1f),
                     style = MeloXGlassButtonStyle.Plain,
                 ) { Text(stringResource(R.string.action_cancel)) }
                 MeloXGlassButton(
                     onClick = {
-                        pendingDelete = null
-                        scope.launch {
-                            runCatching { client.deleteCloudSong(target.id) }
-                                .onSuccess {
-                                    values = values.filterNot { it.id == target.id }
-                                    totalCount = (totalCount - 1).coerceAtLeast(0)
-                                    nextOffset = values.size
-                                    usedBytes = (usedBytes - target.fileSize).coerceAtLeast(0L)
-                                    quota = if (maxBytes > 0L) {
-                                        app.getString(
-                                            R.string.cloud_song_count,
-                                            formatBytes(usedBytes),
-                                            formatBytes(maxBytes),
-                                            totalCount,
-                                        )
-                                    } else {
-                                        app.getString(R.string.cloud_song_total, totalCount)
+                        close {
+                            pendingDelete = null
+                            scope.launch {
+                                runCatching { client.deleteCloudSong(target.id) }
+                                    .onSuccess {
+                                        values = values.filterNot { it.id == target.id }
+                                        totalCount = (totalCount - 1).coerceAtLeast(0)
+                                        nextOffset = values.size
+                                        usedBytes = (usedBytes - target.fileSize).coerceAtLeast(0L)
+                                        quota = if (maxBytes > 0L) {
+                                            app.getString(
+                                                R.string.cloud_song_count,
+                                                formatBytes(usedBytes),
+                                                formatBytes(maxBytes),
+                                                totalCount,
+                                            )
+                                        } else {
+                                            app.getString(R.string.cloud_song_total, totalCount)
+                                        }
                                     }
-                                }
-                                .onFailure { error = it.message ?: app.getString(R.string.cloud_delete_failed) }
+                                    .onFailure { error = it.message ?: app.getString(R.string.cloud_delete_failed) }
+                            }
                         }
                     },
                     modifier = Modifier.weight(1f),
@@ -576,7 +578,7 @@ private fun CloudSongRow(item: MeloXCloudSong, onDelete: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AsyncImage(
-            item.song.artworkUrl,
+            thumbnailArtwork(item.song.artworkUrl),
             null,
             contentScale = ContentScale.Crop,
             modifier = Modifier.size(52.dp).clip(RoundedCornerShape(8.dp)),

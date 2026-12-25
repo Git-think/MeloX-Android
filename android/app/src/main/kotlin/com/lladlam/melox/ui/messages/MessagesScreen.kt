@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.ClipData
 import android.content.ClipboardManager
 import androidx.activity.compose.BackHandler
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -35,8 +36,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -61,7 +60,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.lladlam.melox.ui.glass.MeloXGlasmioComponents
+import io.github.neoruaa.glasmio.ui.GlasmioMessageBubble
 import coil3.compose.AsyncImage
+import com.lladlam.melox.core.network.thumbnailArtwork
 import com.kyant.shapes.Capsule
 import com.lladlam.melox.R
 import com.lladlam.melox.core.account.NeteaseSessionStore
@@ -70,6 +72,8 @@ import com.lladlam.melox.core.network.MeloXPrivateMessage
 import com.lladlam.melox.core.network.MeloXPrivateMessageResource
 import com.lladlam.melox.core.network.NeteaseMusicOperationsClient
 import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.ui.glass.MeloXGlassSelectionItem
+import com.lladlam.melox.ui.glass.MeloXGlassSelectionMenu
 import com.lladlam.melox.ui.glass.MeloXSymbol
 import com.lladlam.melox.ui.glass.MeloXSymbolIcon
 import com.lladlam.melox.ui.glass.MeloXIosGroupedList
@@ -81,6 +85,11 @@ import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.launch
 
+private fun android.content.Context.messageFailure(failure: Throwable, fallback: Int): String =
+    if (!NeteaseSessionStore.containsMusicU(NeteaseSessionStore.readCookie(this))) {
+        getString(R.string.home_login_required)
+    } else failure.message ?: getString(fallback)
+
 @Composable
 fun MessagesScreen(onBack: () -> Unit) {
     var selectedContact by rememberRetainedPageState { mutableStateOf<MeloXMessageContact?>(null) }
@@ -90,9 +99,10 @@ fun MessagesScreen(onBack: () -> Unit) {
         if (selectedContact != null) selectedContact = null else selectingContact = false
     }
 
-    if (selectedContact != null) {
+    val activeContact = selectedContact
+    if (activeContact != null) {
         MessagesDetailScreen(
-            contact = selectedContact!!,
+            contact = activeContact,
             onBack = { selectedContact = null },
         )
     } else if (selectingContact) {
@@ -120,7 +130,7 @@ private fun MessagesConversationList(
 ) {
     val context = LocalContext.current.applicationContext
     val ops = remember(context) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val account = remember(context) {
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
@@ -140,7 +150,7 @@ private fun MessagesConversationList(
             contacts = recent
                 .filter { it.id != profile.userId }
                 .distinctBy(MeloXMessageContact::id)
-        }.onFailure { error = it.message ?: context.getString(R.string.message_dm_failed) }
+        }.onFailure { error = context.messageFailure(it, R.string.message_dm_failed) }
         loading = false
     }
 
@@ -274,7 +284,7 @@ private fun MessageContactsScreen(
 ) {
     val context = LocalContext.current.applicationContext
     val ops = remember(context) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val account = remember(context) {
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
@@ -293,7 +303,7 @@ private fun MessageContactsScreen(
             contacts = ops.messageContacts(profile.userId, limit = 1_000)
                 .filter { it.id != profile.userId }
                 .distinctBy(MeloXMessageContact::id)
-        }.onFailure { error = it.message ?: context.getString(R.string.message_contacts_failed) }
+        }.onFailure { error = context.messageFailure(it, R.string.message_contacts_failed) }
         loading = false
     }
     val filtered = remember(query, contacts) {
@@ -436,7 +446,7 @@ private fun MessagesDetailScreen(
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
     val ops = remember(context) {
-        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
+        NeteaseMusicOperationsClient(cookieProvider = { NeteaseSessionStore.readCookie(context) }, context = context.applicationContext)
     }
     val account = remember(context) {
         NeteaseSearchClient(cookieProvider = { NeteaseSessionStore.readCookie(context) })
@@ -464,8 +474,8 @@ private fun MessagesDetailScreen(
         runCatching {
             val profile = account.accountProfile()
             currentUserId = profile.userId
-            messages = ops.privateMessageHistory(contact.id)
-        }.onFailure { error = it.message ?: context.getString(R.string.message_dm_failed) }
+            messages = ops.privateMessageHistory(contact.id, expectedOwner = contact.accountOwnerId ?: currentUserId)
+        }.onFailure { error = context.messageFailure(it, R.string.message_dm_failed) }
         loading = false
     }
     LaunchedEffect(messages.size, messages.lastOrNull()?.id) {
@@ -483,9 +493,9 @@ private fun MessagesDetailScreen(
                 // coroutine, skipped `busy = false` and left the send button
                 // permanently disabled (or crashed the screen).
                 try {
-                    ops.sendPrivateText(text, contact.id)
+                    ops.sendPrivateText(text, contact.id, contact.accountOwnerId ?: currentUserId)
                     draft = ""
-                    messages = ops.privateMessageHistory(contact.id)
+                    messages = ops.privateMessageHistory(contact.id, expectedOwner = contact.accountOwnerId ?: currentUserId)
                 } catch (cancelled: kotlinx.coroutines.CancellationException) {
                     throw cancelled
                 } catch (failure: Exception) {
@@ -664,7 +674,47 @@ private fun MessageBubble(
                 letterSpacing = 1.sp,
             )
         }
-        Box {
+        MeloXGlassSelectionMenu(
+            expanded = menuExpanded,
+            onExpandedChange = { menuExpanded = it },
+            items = listOf(
+                MeloXGlassSelectionItem(stringResource(R.string.message_copy)) {
+                    val summary = message.text.ifBlank { message.resource?.title.orEmpty() }
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.message_clipboard_label), summary))
+                },
+            ),
+            legacyHideAnchor = false,
+        ) { openMenu ->
+            // 气泡内容（资源卡片 + 文本+时间）两种实现共用。
+            val bubbleBody: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit = {
+                message.resource?.let { MessageResourceCard(it, outgoing) }
+                if (message.text.isNotBlank()) Text(
+                    message.text,
+                    color = contentColor,
+                    fontSize = 15.sp,
+                    lineHeight = 18.sp,
+                    modifier = Modifier.padding(top = if (message.resource == null) 0.dp else 8.dp),
+                )
+            }
+            if (MeloXGlasmioComponents.messageBubbleEnabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                GlasmioMessageBubble(
+                    outgoing = outgoing,
+                    modifier = Modifier
+                        .widthIn(max = 320.dp)
+                        .combinedClickable(onClick = {}, onLongClick = openMenu),
+                    color = bubbleColor,
+                    contentColor = contentColor,
+                    showTail = true,
+                    contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                        start = 13.dp,
+                        end = 13.dp,
+                        top = 9.dp,
+                        bottom = 9.dp,
+                    ),
+                    content = bubbleBody,
+                )
+            } else {
             Column(
                 modifier = Modifier
                     .widthIn(max = 320.dp)
@@ -693,29 +743,11 @@ private fun MessageBubble(
                         }
                         drawPath(path, bubbleColor)
                     }
-                    .combinedClickable(onClick = {}, onLongClick = { menuExpanded = true })
+                    .combinedClickable(onClick = {}, onLongClick = openMenu)
                     .padding(start = if (outgoing) 13.dp else 37.dp, end = if (outgoing) 37.dp else 13.dp)
                     .padding(top = 9.dp, bottom = 23.dp),
-            ) {
-                message.resource?.let { MessageResourceCard(it, outgoing) }
-                if (message.text.isNotBlank()) Text(
-                    message.text,
-                    color = contentColor,
-                    fontSize = 15.sp,
-                    lineHeight = 18.sp,
-                    modifier = Modifier.padding(top = if (message.resource == null) 0.dp else 8.dp),
-                )
-            }
-            DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
-                DropdownMenuItem(
-                    text = { Text(stringResource(R.string.message_copy)) },
-                    onClick = {
-                        val summary = message.text.ifBlank { message.resource?.title.orEmpty() }
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                        clipboard.setPrimaryClip(ClipData.newPlainText(context.getString(R.string.message_clipboard_label), summary))
-                        menuExpanded = false
-                    },
-                )
+                content = bubbleBody,
+            )
             }
         }
     }
@@ -725,7 +757,7 @@ private fun MessageBubble(
 private fun MessageResourceCard(resource: MeloXPrivateMessageResource, outgoing: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically) {
         AsyncImage(
-            model = resource.artworkUrl,
+            model = thumbnailArtwork(resource.artworkUrl),
             contentDescription = null,
             modifier = Modifier.size(46.dp).clip(RoundedCornerShape(8.dp)),
         )

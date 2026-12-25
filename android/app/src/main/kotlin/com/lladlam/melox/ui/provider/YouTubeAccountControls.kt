@@ -21,13 +21,15 @@ import kotlinx.coroutines.launch
 
 /** Shared by the full music-services page and the settings service sheet. */
 @Composable
-internal fun YouTubeAccountControls(onRelogin: () -> Unit) {
+internal fun YouTubeAccountControls(onRelogin: () -> Unit, allowRelogin: Boolean = true,
+    commitChannelChange: (() -> Unit) -> Unit = { it() }, onChannelChanged: () -> Unit = {}) {
     val context = LocalContext.current
     val revision by YouTubeSessionStore.revision.collectAsState()
     val expired by YouTubeSessionStore.expired.collectAsState()
     val session = remember(revision) { YouTubeSessionStore.read(context) }
     val scope = rememberCoroutineScope()
     var showChannels by remember { mutableStateOf(false) }
+    var channelsRevision by remember { mutableLongStateOf(-1L) }
     var channels by remember { mutableStateOf<List<YouTubeChannel>>(emptyList()) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -46,7 +48,10 @@ internal fun YouTubeAccountControls(onRelogin: () -> Unit) {
                 busy = true
                 scope.launch {
                     try {
-                        channels = YouTubeSessionStore.channels(context)
+                        channelsRevision = YouTubeSessionStore.revision.value
+                        val items = YouTubeSessionStore.channels(context)
+                        check(YouTubeSessionStore.revision.value == channelsRevision) { "YouTube Music 账号已切换" }
+                        channels = items
                     } catch (failure: Exception) {
                         if (failure is CancellationException) throw failure
                         error = failure.message
@@ -55,46 +60,44 @@ internal fun YouTubeAccountControls(onRelogin: () -> Unit) {
             }),
             showTopSeparator = false,
         )
-        MeloXIosListRow(
+        if (allowRelogin) MeloXIosListRow(
             title = stringResource(R.string.youtube_refresh_login),
             subtitle = stringResource(if (expired) R.string.youtube_session_expired else R.string.youtube_refresh_login_hint),
             onClick = onRelogin,
         )
     }
-    if (showChannels) {
-        MeloXGlassDialog(visible = true, onDismiss = { if (!busy) showChannels = false }) {
-            Text(stringResource(R.string.youtube_channel), style = MaterialTheme.typography.titleLarge)
-            Spacer(Modifier.height(12.dp))
-            Column(Modifier.height(320.dp).verticalScroll(rememberScrollState())) {
-                if (busy) Text(stringResource(R.string.youtube_channels_loading))
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                if (!busy && error == null && channels.isEmpty()) Text(stringResource(R.string.youtube_channels_empty))
-                channels.forEach { channel ->
-                    val selected = if (session.pageId.isNotBlank()) channel.pageId == session.pageId
-                        else channel.selected
-                    MeloXIosListRow(
-                        title = channel.name,
-                        subtitle = channel.handle,
-                        detail = if (selected) "✓" else null,
-                        onClick = if (busy) null else ({
-                            busy = true
-                            error = null
-                            scope.launch {
-                                try {
-                                    YouTubeSessionStore.useChannel(context, channel)
-                                    showChannels = false
-                                } catch (failure: Exception) {
-                                    if (failure is CancellationException) throw failure
-                                    error = failure.message
-                                } finally { busy = false }
-                            }
-                        }),
-                    )
-                }
+    MeloXAlertDialog(visible = showChannels, dismissEnabled = !busy, onDismiss = { if (!busy) showChannels = false }, title = stringResource(R.string.youtube_channel)) {
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.height(320.dp).verticalScroll(rememberScrollState())) {
+            if (busy) Text(stringResource(R.string.youtube_channels_loading))
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            if (!busy && error == null && channels.isEmpty()) Text(stringResource(R.string.youtube_channels_empty))
+            channels.forEach { channel ->
+                val selected = if (session.pageId.isNotBlank()) channel.pageId == session.pageId
+                    else channel.selected
+                MeloXIosListRow(
+                    title = channel.name,
+                    subtitle = channel.handle,
+                    detail = if (selected) "✓" else null,
+                    onClick = if (busy) null else ({
+                        busy = true
+                        error = null
+                        scope.launch {
+                            try {
+                                YouTubeSessionStore.useChannel(context, channel, channelsRevision, commitChannelChange)
+                                showChannels = false
+                                onChannelChanged()
+                            } catch (failure: Exception) {
+                                if (failure is CancellationException) throw failure
+                                error = failure.message
+                            } finally { busy = false }
+                        }
+                    }),
+                )
             }
-            MeloXGlassButton(onClick = { if (!busy) showChannels = false }) {
-                Text(stringResource(R.string.action_done))
-            }
+        }
+        MeloXGlassButton(onClick = { if (!busy) showChannels = false }) {
+            Text(stringResource(R.string.action_done))
         }
     }
 }

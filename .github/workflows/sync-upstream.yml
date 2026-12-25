@@ -1,6 +1,6 @@
 name: Sync upstream
 
-# Keeps this fork aligned with lladlam/MeloX-Android.
+# Keeps this fork aligned with MeloX-Third/MeloX-Android.
 #
 # Each run: fetch upstream main -> merge into this repository's main ->
 # build (unit tests + debug APK) -> push only after the build passed ->
@@ -47,7 +47,7 @@ jobs:
       - name: Merge upstream main
         id: merge
         run: |
-          git remote add upstream https://github.com/lladlam/MeloX-Android.git
+          git remote add upstream https://github.com/MeloX-Third/MeloX-Android.git
           git fetch --no-tags upstream main
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -84,7 +84,7 @@ jobs:
         if: steps.merge.outputs.changed == 'true'
         run: |
           yes | sdkmanager --licenses >/dev/null || true
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools"
+          sdkmanager "platforms;android-37.1" "build-tools;37.0.0" "platform-tools"
 
       - name: Build and test
         if: steps.merge.outputs.changed == 'true'

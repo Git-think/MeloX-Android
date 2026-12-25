@@ -45,10 +45,50 @@ class PluginCredentialPolicyTest {
         }
     }
 
+    @Test fun cookieCredentialsRequireOneDomainAndRejectRawHeaders() {
+        val cookie = base.replace("Authorization", "Cookie").replace("Bearer ", "SESSDATA=")
+        val manifest = PluginManifestParser.parse(cookie)
+        assertEquals("SESSDATA=", manifest.authentication?.prefix)
+        assertThrows(IllegalArgumentException::class.java) {
+            PluginManifestParser.parse(cookie.replace("SESSDATA=", "first=;second="))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            PluginManifestParser.parse(cookie.replace("\"domains\":[\"api.example.com\"]",
+                "\"domains\":[\"api.example.com\",\"public.example.com\"]"))
+        }
+        val lease = PluginAccountVault.Lease(manifest.sourceId, PluginAccountVault.Account("opaque", "Test"),
+            "synthetic; other=value", manifest.authentication)
+        PluginHttpBroker(manifest, lease).use { broker ->
+            for (request in listOf(
+                """{"url":"https://api.example.com/","headers":{"cOoKiE":"raw=value"}}""",
+                """{"url":"https://public.example.com/","credential":"active"}""",
+                """{"url":"https://api.example.com/","credential":"active"}""",
+            )) assertThrows(IllegalArgumentException::class.java) { broker.request(request) }
+        }
+    }
+
     @Test fun identicalAuthPoliciesDoNotAllowCrossPluginCredentialLeases() {
         val first = PluginManifestParser.parse(base)
         val second = PluginManifestParser.parse(base.replace("org.example.auth", "org.example.other"))
         val lease = PluginAccountVault.Lease(first.sourceId, PluginAccountVault.Account("opaque", "Test"), "synthetic", first.authentication)
         assertThrows(IllegalArgumentException::class.java) { PluginHttpBroker(second, lease) }
     }
+
+    @Test fun publicWritesRequireAnActiveCredentialOnItsAuthorizedDomain() {
+        val manifest = PluginManifestParser.parse(base)
+        PluginHttpBroker(manifest).use { broker ->
+            for (method in listOf("PUT", "DELETE")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    broker.request("""{"url":"https://api.example.com/","method":"$method"}""")
+                }
+                assertThrows(IllegalArgumentException::class.java) {
+                    broker.request("""{"url":"https://public.example.com/","method":"$method","credential":"active"}""")
+                }
+                assertThrows(IllegalStateException::class.java) {
+                    broker.request("""{"url":"https://api.example.com/","method":"$method","credential":"active"}""")
+                }
+            }
+        }
+    }
+
 }

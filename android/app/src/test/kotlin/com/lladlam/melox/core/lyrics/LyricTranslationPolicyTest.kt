@@ -296,4 +296,29 @@ class LyricTranslationPolicyTest {
         )
         assertNull(dropped.lines.single().translation)
     }
+
+    @Test
+    fun translationMergeFillsOnlyEligibleGapsAndKeepsAuthoredTiming() {
+        val preference = MeloXLyricPreference.fromSetting("zh-Hans")
+        val main = doc(
+            Triple("中英混合MONO", 1_000L, "中英混合单声道"),
+            Triple("Hello world", 3_000L, null),
+            Triple("纯中文原词", 5_000L, null),
+            source = LyricSource.AmlL,
+        ).let { document ->
+            document.copy(lines = document.lines.map { line ->
+                line.copy(syllables = listOf(LyricSyllable(line.text, line.timeMs, line.timeMs + 100)))
+            })
+        }
+        val alternative = doc(
+            Triple("中英混合MONO", 1_000L, "其他译文"),
+            Triple("Hello world", 3_010L, "你好世界"),
+            Triple("纯中文原词", 5_000L, "纯中文原词"),
+        )
+        val result = LyricTranslationPolicy.mergeAvailableTranslations(main, alternative, preference)
+        assertEquals(listOf("中英混合单声道", "你好世界", null), result.lines.map { it.translation })
+        assertEquals(main.lines.map { it.syllables }, result.lines.map { it.syllables })
+        assertEquals(main.source, result.source)
+    }
+
 }

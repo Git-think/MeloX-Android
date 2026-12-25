@@ -1,4 +1,4 @@
-# Reduced ONNX Runtime operator set for MeloX AutoSync.
+# Reduced ONNX Runtime operator set for MeloX AutoSync and BeatNet.
 #
 # Generated with ONNX Runtime's own tool from the models shipped by the
 # MeloX-AutoSync catalog (android-models-v0.1.0-beta.4):
@@ -6,6 +6,7 @@
 #   python tools/python/create_reduced_build_config.py <model-dir> reduced_ops_config.txt
 #
 # Models:
+#   - BeatNetBDA.onnx (opset 17, see scripts/export-beatnet.py)
 #   - en-wav2vec2-base-960h-int8.onnx
 #   - ja-hubert-phoneme-ctc-int8.onnx
 #   - zh-fa-zh-int8.onnx
@@ -35,5 +36,5 @@
 # rebuild the runtime with app/onnxruntime/build-onnxruntime.sh. After
 # regenerating, dump the optimized models again and add any newly introduced
 # com.microsoft kernel.
-ai.onnx;17;Add,Cast,Clip,Concat,Constant,ConstantOfShape,Conv,ConvTranspose,Cos,CumSum,Div,DynamicQuantizeLinear,Erf,Exp,Expand,Floor,Gather,Identity,InstanceNormalization,LSTM,LayerNormalization,Log,LogSoftmax,MatMul,MatMulInteger,Mul,Neg,Pad,QuantizeLinear,Range,ReduceMean,ReduceSum,Relu,Reshape,Shape,Sigmoid,Sin,Slice,Softmax,Split,Sqrt,Squeeze,Sub,Tile,Transpose,Unsqueeze
+ai.onnx;17;Add,Cast,Clip,Concat,Constant,ConstantOfShape,Conv,ConvTranspose,Cos,CumSum,Div,DynamicQuantizeLinear,Erf,Exp,Expand,Floor,Gather,Gemm,Identity,InstanceNormalization,LSTM,LayerNormalization,Log,LogSoftmax,MatMul,MatMulInteger,MaxPool,Mul,Neg,Pad,QuantizeLinear,Range,ReduceMean,ReduceSum,Relu,Reshape,Shape,Sigmoid,Sin,Slice,Softmax,Split,Sqrt,Squeeze,Sub,Tile,Transpose,Unsqueeze
 com.microsoft;1;DynamicQuantizeMatMul,FusedConv,FusedGemm,FusedMatMul,Gelu,MatMulIntegerToFloat,NhwcMaxPool,QLinearAdd,QLinearAveragePool,QLinearConv,QLinearGlobalAveragePool,QLinearLeakyRelu,QLinearMatMul,QLinearMul,QLinearSigmoid,SkipLayerNormalization

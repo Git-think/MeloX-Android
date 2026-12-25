@@ -19,6 +19,7 @@ import com.lladlam.melox.core.audio.MusicQualityRuntime
 import com.lladlam.melox.core.download.MeloXDownloadStore
 import com.lladlam.melox.core.model.SearchSong
 import com.lladlam.melox.core.network.MeloXNetworkAvailability
+import com.lladlam.melox.core.recommendation.MeloXHomeRecommendationPool
 import com.lladlam.melox.ui.settings.MeloXSettingsPreferences
 import kotlinx.coroutines.launch
 import java.io.IOException
@@ -65,19 +66,31 @@ object PlaybackCommands {
         heartMode: Boolean = false,
         onFailure: ((Throwable) -> Unit)? = null,
         playlistId: Long? = null,
+        selectedOccurrence: Int? = null,
     ) {
+        // Every queue played from the app feeds the Sonify-style recommendation
+        // pool. A playlist/album play or shuffle therefore contributes all of
+        // its songs, not only the selected row.
+        MeloXHomeRecommendationPool.appendSongs(songs)
         val appContext = context.applicationContext
-        val selectedProviderTrack = songs.firstOrNull { it.id == selectedSongId }?.providerTrack
+        // 心动模式跟着「心动队列」走：用户去别的歌单 / 搜索结果里点了首歌，时间线会被
+        // 整体替换成普通队列 ⇒ 档位必须一起退出（见 exitHeartMode 注释）。
+        // heartMode=true 只来自心动模式自己的入口（首页自动启动 / 资料库 / 发现页 /
+        // 队列页按钮），它们本来就在铺心动队列，不能在这里被自己清掉。
+        if (!heartMode) MeloXPlaybackModePreferences.exitHeartMode(appContext)
+        val selectedIndex = selectedOccurrence?.takeIf { songs.getOrNull(it)?.id == selectedSongId }
+            ?: songs.indexOfFirst { it.id == selectedSongId }
+        val selectedProviderTrack = songs.getOrNull(selectedIndex)?.providerTrack
         if (selectedProviderTrack != null) {
             val providerTracks = songs.mapNotNull(SearchSong::providerTrack)
             if (providerTracks.isEmpty()) {
                 MeloXPlaybackNotice.show(appContext, MeloXPlaybackNotice.EMPTY_QUEUE)
                 return
             }
-            ProviderPlaybackCommands.playQueue(
+            ProviderPlaybackCommands.playQueueAt(
                 context = context,
                 tracks = providerTracks,
-                selectedTrackId = selectedProviderTrack.id,
+                selectedIndex = songs.take(selectedIndex).count { it.providerTrack != null },
                 startPositionMs = startPositionMs,
                 onFailure = onFailure,
             )
@@ -101,7 +114,7 @@ object PlaybackCommands {
                 dispatchNeteaseQueue(
                     context = context,
                     songs = songs,
-                    selectedSongId = selectedSongId,
+                    selectedIndex = selectedIndex,
                     startPositionMs = startPositionMs,
                     heartMode = heartMode,
                     onFailure = onFailure,
@@ -114,7 +127,7 @@ object PlaybackCommands {
         dispatchNeteaseQueue(
             context = context,
             songs = songs,
-            selectedSongId = selectedSongId,
+            selectedIndex = selectedIndex,
             startPositionMs = startPositionMs,
             heartMode = heartMode,
             onFailure = onFailure,
@@ -126,7 +139,7 @@ object PlaybackCommands {
     private fun dispatchNeteaseQueue(
         context: Context,
         songs: List<SearchSong>,
-        selectedSongId: Long,
+        selectedIndex: Int,
         startPositionMs: Long,
         heartMode: Boolean,
         onFailure: ((Throwable) -> Unit)?,
@@ -137,7 +150,7 @@ object PlaybackCommands {
         val quality = com.lladlam.melox.core.audio.MeloXNetworkQualityPolicy.effectiveQuality(appContext)
         MusicQualityRuntime.selected = quality
         MusicQualityRuntime.clear()
-        CrossProviderPlaybackRuntime.clear()
+        ProviderPlaybackQualityRuntime.clear()
         val token = SessionToken(
             appContext,
             ComponentName(appContext, MeloXPlaybackService::class.java),
@@ -155,8 +168,7 @@ object PlaybackCommands {
                     }
                     val downloads = MeloXDownloadStore.get(appContext)
                     val offline = !MeloXNetworkAvailability.isOnline(appContext)
-                    val sourceStartIndex = sourceSongs.indexOfFirst { it.id == selectedSongId }
-                        .takeIf { it >= 0 } ?: 0
+                    val sourceStartIndex = selectedIndex.takeIf { it in sourceSongs.indices } ?: 0
                     val playable = sourceSongs.mapIndexed { index, song -> index to song }
                         .let { indexed ->
                             if (offline) indexed.filter { (_, song) -> downloads.contains(song.id) }
@@ -379,9 +391,10 @@ object PlaybackCommands {
         } else {
             quality
         }
+        // Editing an inactive preset must not restart playback or discard its negotiated facts.
+        if (effective == MusicQualityRuntime.selected) return
         MusicQualityRuntime.selected = effective
-        MusicQualityRuntime.clear()
-        CrossProviderPlaybackRuntime.clear()
+        ProviderPlaybackQualityRuntime.clear()
 
         val controller = activeController ?: return
         val currentIndex = controller.currentMediaItemIndex.coerceAtLeast(0)
@@ -396,6 +409,7 @@ object PlaybackCommands {
                     NeteasePlaybackResolver.uriForSong(
                         songId = songId,
                         quality = effective,
+                        entryId = item.mediaMetadata.extras?.getString(QUEUE_ENTRY_ID_KEY),
                         title = item.mediaMetadata.title?.toString(),
                         artist = item.mediaMetadata.artist?.toString(),
                         durationMs = item.mediaMetadata.extras
@@ -533,6 +547,7 @@ object PlaybackCommands {
         val count = player.mediaItemCount
         val current = List(count) { player.getMediaItemAt(it) }
         // 快路径：目标顺序已与当前一致 -> 无操作，零扰动。
+
         if (desiredFuture.size == count - start &&
             (start until count).all { current[it] === desiredFuture[it - start] }
         ) {
@@ -541,11 +556,13 @@ object PlaybackCommands {
         // 快路径：目标顺序覆盖整个未来区间 -> 一条批量 replaceMediaItems 命令
         //（单次时间线更新）替代至多 N 条 moveMediaItem——后者每条都是一次
         // O(N) 更新 + 事件派发，累计 O(N²) 命令风暴（随机/循环连点卡顿根因）。
+
         if (desiredFuture.size == count - start) {
             player.replaceMediaItems(start, count, desiredFuture)
             return
         }
         // 部分区间兜底：按模拟出的目标顺序逐条 move。
+
         val simulated = MutableList(count) { player.getMediaItemAt(it) }
         desiredFuture.forEachIndexed { offset, wanted ->
             val target = start + offset
@@ -600,6 +617,7 @@ object PlaybackCommands {
             .setUri(
                 NeteasePlaybackResolver.uriForSong(
                     songId = id,
+                    entryId = metadata.extras?.getString(QUEUE_ENTRY_ID_KEY),
                     quality = quality,
                     title = name,
                     artist = artists,

@@ -1,10 +1,7 @@
 # SF Pro font notice
 
 `android/app/src/main/res/font/sf_pro_vf.ttf` is a copy of the SF Pro variable
-font used **only** as the icon font (the SF Symbols glyphs). Normal UI text
-uses the Android system font everywhere by default; the optional MiSans
-family is downloaded on demand from its GitHub release and is not bundled in
-the APK.
+font used **only** as the icon font (the SF Symbols glyphs).
 
 - Copyright: Apple Inc.
 - Source used for this copy:
@@ -15,3 +12,8 @@ the APK.
 
 The old `sf_pro_subset.ttf` is retained only for four newer SF Symbols glyphs
 that are absent from the full font.
+
+Normal UI text uses the Android system font by default. The optional PingFangSC
+family is downloaded on demand from a pinned upstream source and is not bundled
+in the APK; see [PingFangSC-NOTICE.md](PingFangSC-NOTICE.md) for its provenance
+and usage caveats.

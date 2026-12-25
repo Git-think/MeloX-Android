@@ -100,6 +100,27 @@ class LyricTimelineProcessorTest {
     }
 
     @Test
+    fun accompanimentCanStartBeforeLeadAndLastAcrossTheNextLine() {
+        val backing = LyricAccompaniment(900L, 2_400L, "Back", listOf(LyricSyllable("Back", 1_000L, 3_500L)))
+        val document = LyricTimelineProcessor.process(LyricsDocument(listOf(
+            LyricLine(900L, 2_600L, "Lead", listOf(LyricSyllable("Lead", 1_400L, 2_000L)),
+                accompaniment = listOf(backing)),
+            LyricLine(2_000L, 2_000L, "Next"),
+        )))
+
+        assertTrue(!LyricTimelineProcessor.accompanimentIsActive(backing, 999L))
+        assertTrue(LyricTimelineProcessor.accompanimentIsActive(backing, 1_000L))
+        assertEquals(emptySet<Int>(), LyricTimelineProcessor.activeTimedLineIndexes(document, 1_000L))
+        assertEquals(setOf(0), LyricTimelineProcessor.activeTimedLineIndexes(document, 1_400L))
+        // 伴唱一直唱到 3.5s，所以这一行在 2.0s 仍然算活动（下一行也已经开始）。
+        // 早先这里断言只保留 {1}，那会让主歌词在伴唱段落里整行变暗。
+        assertEquals(setOf(0, 1), LyricTimelineProcessor.activeTimedLineIndexes(document, 2_000L))
+        assertEquals(setOf(1), LyricTimelineProcessor.activeTimedLineIndexes(document, 3_600L))
+        assertTrue(LyricTimelineProcessor.accompanimentIsActive(backing, 3_499L))
+        assertTrue(!LyricTimelineProcessor.accompanimentIsActive(backing, 3_500L))
+    }
+
+    @Test
     fun nextEventReturnsNextLineOrWordBoundary() {
         val document = LyricsDocument(
             lines = listOf(
@@ -199,4 +220,5 @@ class LyricTimelineProcessorTest {
         assertTrue(snapshot.activeEvents.any { it is LyricEvent.AccompanimentWordEnter && it.word.text == "e" })
         assertEquals(150L, snapshot.nextEventTimeMs)
     }
+
 }

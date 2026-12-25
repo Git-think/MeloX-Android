@@ -1,5 +1,6 @@
 package com.lladlam.melox.core.provider.netease
 
+import android.content.Context
 import com.lladlam.melox.core.audio.MusicQuality
 import com.lladlam.melox.core.audio.NeteaseQualityClient
 import com.lladlam.melox.core.account.NeteaseSessionStore
@@ -15,6 +16,8 @@ import com.lladlam.melox.core.music.model.MusicTrack
 import com.lladlam.melox.core.music.model.PlaybackResolution
 import com.lladlam.melox.core.music.model.ProviderTrackMetadata
 import com.lladlam.melox.core.music.model.TrackAvailability
+import com.lladlam.melox.core.music.provider.FavoriteMembershipReadCapability
+import com.lladlam.melox.core.music.provider.FavoriteTracksCapability
 import com.lladlam.melox.core.music.provider.LyricsCapability
 import com.lladlam.melox.core.music.provider.LocalAggregationCapability
 import com.lladlam.melox.core.music.provider.MusicCapability
@@ -22,6 +25,7 @@ import com.lladlam.melox.core.music.provider.MusicProvider
 import com.lladlam.melox.core.music.provider.PlaybackCapability
 import com.lladlam.melox.core.music.provider.SearchCapability
 import com.lladlam.melox.core.network.NeteaseSearchClient
+import com.lladlam.melox.core.network.normalizeNeteaseSongQuery
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -34,7 +38,12 @@ import okhttp3.OkHttpClient
 class NeteaseProvider(
     private val cookieProvider: () -> String = { "" },
     private val httpClient: OkHttpClient = com.lladlam.melox.core.network.MeloXHttpClient.shared,
-) : MusicProvider, SearchCapability, LyricsCapability, PlaybackCapability, LocalAggregationCapability {
+    private val context: Context? = null,
+) : MusicProvider, com.lladlam.melox.core.music.provider.PlaylistTransferCapability, SearchCapability, LyricsCapability, PlaybackCapability, com.lladlam.melox.core.music.provider.DownloadCapability, LocalAggregationCapability, FavoriteTracksCapability, FavoriteMembershipReadCapability {
+    override fun transferSignedIn() = NeteaseSessionStore.containsMusicU(cookieProvider())
+    override fun bindTransfer(): com.lladlam.melox.core.music.provider.PlaylistTransfer =
+        NeteasePlaylistTransfer(cookieProvider, httpClient, context)
+
     override val source: MusicSource = MusicSource.Netease
     override val displayName: String = source.displayName
     override val capabilities: Set<MusicCapability> = setOf(
@@ -67,61 +76,84 @@ class NeteaseProvider(
         httpClient = httpClient,
     )
 
+    // Each provider instance owns its pagination, independent of the UI's single-page search.
+    private val searchPages = NeteaseSearchPages(
+        selected = { context?.let(LegacyNeteaseSearch::selection) },
+        pluginSearch = LegacyNeteaseSearch::fetchTrackPage,
+    )
+
     override suspend fun searchSongs(
         query: String,
         page: Int,
         pageSize: Int,
     ): MusicPage<MusicTrack> {
         if (page < 1) return MusicPage(emptyList(), 1, pageSize.coerceAtLeast(1), 0)
-        // Current NeteaseSearchClient mirrors the iOS first-page path. Keep it
-        // untouched during the no-behaviour-change migration; pagination can be
-        // delegated to NeteaseUniversalSearchClient when UI starts requesting it.
-        if (page > 1) return MusicPage(emptyList(), page, pageSize.coerceAtLeast(1), null, false)
-        val size = pageSize.coerceIn(1, 50)
-        // The original NetEase SearchScreen enriches missing artwork after search.
-        // Unified search must do the same before mapping into provider-neutral tracks,
-        // otherwise the Compose row receives a blank artwork URL.
-        val songs = searchClient.ensureArtwork(searchClient.searchSongs(query, size)).map { song ->
-            MusicTrack(
-                id = MusicResourceId(MusicSource.Netease, song.id.toString()),
-                title = song.name,
-                artists = song.artists
-                    .split(" / ")
-                    .map(String::trim)
-                    .filter(String::isNotBlank)
-                    .map { MusicArtistRef(name = it) },
-                album = song.album.takeIf(String::isNotBlank)?.let {
-                    MusicAlbumRef(name = it, artworkUrl = song.artworkUrl)
-                },
-                artworkUrl = song.artworkUrl,
-                durationMs = song.durationMs.takeIf { it > 0L },
-                availability = TrackAvailability.Playable,
-                providerMetadata = ProviderTrackMetadata.Netease(song.id),
-                bestQuality = song.bestQuality,
-                bestBitrate = song.bestBitrate,
-            )
+        return withContext(Dispatchers.IO) {
+            searchPages.load(normalizeNeteaseSongQuery(query), page, pageSize) {
+                val native = searchClient.searchSongPage(query, page, pageSize)
+                val songs = searchClient.ensureArtwork(native.items, authenticated = false)
+                MusicPage(songs.map { song ->
+                    MusicTrack(
+                        id = MusicResourceId(MusicSource.Netease, song.id.toString()),
+                        title = song.name,
+                        artists = song.artists.split(" / ").map(String::trim).filter(String::isNotBlank)
+                            .map { MusicArtistRef(name = it) },
+                        album = song.album.takeIf(String::isNotBlank)?.let { MusicAlbumRef(name = it, artworkUrl = song.artworkUrl) },
+                        artworkUrl = song.artworkUrl,
+                        durationMs = song.durationMs.takeIf { it > 0L },
+                        availability = TrackAvailability.Playable,
+                        providerMetadata = ProviderTrackMetadata.Netease(song.id),
+                        bestQuality = song.bestQuality,
+                        bestBitrate = song.bestBitrate,
+                    )
+                }, native.page, native.pageSize, native.total, native.hasMore)
+            }
         }
-        return MusicPage(
-            items = songs,
-            page = page,
-            pageSize = size,
-            total = null,
-            hasMore = songs.size >= size,
-        )
     }
 
     override suspend fun lyrics(track: MusicTrack): LyricsDocument =
         searchClient.lyrics(track.requireNeteaseId())
 
+    override suspend fun favoriteTracks(): List<MusicTrack> = withFavorites { tracks() }
+
+    override suspend fun containsFavoriteTrack(id: MusicResourceId): Boolean {
+        require(id.sourceId.builtIn == MusicSource.Netease)
+        val numeric = requireNotNull(id.value.toLongOrNull()?.takeIf { it > 0L })
+        return withFavorites { contains(numeric) }
+    }
+
+    private suspend fun <T> withFavorites(read: suspend NeteaseFavoriteCatalog.() -> T): T = withContext(Dispatchers.IO) {
+        withNeteaseLibrarySession(cookieProvider) { currentCookie ->
+            val cookie = currentCookie()
+            check(NeteaseSessionStore.containsMusicU(cookie)) { "请先登录网易云音乐" }
+            val user = searchClient.accountProfile(cookie).userId
+            currentCookie()
+            val migration = LegacyNeteaseCommunity(context, currentCookie)
+            val native = NeteaseLibraryClient(currentCookie, httpClient, context)
+            NeteaseFavoriteCatalog(
+                pluginIds = { migration.favorites(user) },
+                nativeIds = { native.likedSongIdsBlocking(user) },
+                details = { ids -> currentCookie(); native.songDetailsBlocking(ids) },
+            ).read()
+        }
+    }
+
     override suspend fun aggregationTracks(page: Int, pageSize: Int): MusicPage<MusicTrack> =
         withContext(Dispatchers.IO) {
             if (page > 1) return@withContext MusicPage(emptyList(), page, pageSize, 0L, false)
-            val cookie = cookieProvider()
-            val userId = cookie
-                .takeIf { NeteaseSessionStore.containsMusicU(it) }
-                ?.let { runCatching { searchClient.accountProfile(it).userId }.getOrNull() }
-                ?: return@withContext MusicPage(emptyList(), page, pageSize, 0L, false)
-            val snapshot = NeteaseLibraryClient(cookieProvider, httpClient).snapshot(userId)
+            val snapshot = withNeteaseLibrarySession(cookieProvider) { currentCookie ->
+                val cookie = currentCookie()
+                if (!NeteaseSessionStore.containsMusicU(cookie)) return@withNeteaseLibrarySession null
+                val userId = try {
+                    searchClient.accountProfile(cookie).userId
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    return@withNeteaseLibrarySession null
+                }
+                currentCookie()
+                NeteaseLibraryClient(currentCookie, httpClient, context).snapshot(userId)
+            } ?: return@withContext MusicPage(emptyList(), page, pageSize, 0L, false)
             val songs = (snapshot.likedSongs + snapshot.recentSongs).distinctBy { it.id }
             MusicPage(
                 items = songs.map { song ->
@@ -141,12 +173,20 @@ class NeteaseProvider(
             )
         }
 
+    override suspend fun resolveDownload(track: MusicTrack, quality: AudioQualityTier): PlaybackResolution =
+        withContext(Dispatchers.IO) {
+            val result = qualityClient.downloadSourceBlocking(track.requireNeteaseId(), quality.toNeteaseQuality())
+            PlaybackResolution.Playable(result.url, requestedQuality = quality, actualQuality = result.quality?.toTier(),
+                bitrate = result.bitrate, format = result.format)
+        }
+
     override suspend fun resolvePlayback(
         track: MusicTrack,
         quality: AudioQualityTier,
     ): PlaybackResolution = withContext(Dispatchers.IO) {
         val requested = quality.toNeteaseQuality()
-        val result = qualityClient.playbackSourceBlocking(track.requireNeteaseId(), requested)
+        val songId = track.requireNeteaseId()
+        val result = qualityClient.playbackSourceBlocking(songId, requested)
         PlaybackResolution.Playable(
             url = result.url,
             requestedQuality = quality,
@@ -181,6 +221,7 @@ private fun MusicQuality.toTier(): AudioQualityTier = when (this) {
     MusicQuality.Lossless -> AudioQualityTier.Lossless
     MusicQuality.HiResolution -> AudioQualityTier.HiResolution
     MusicQuality.HighDefinitionSurround,
-    MusicQuality.ImmersiveSurround -> AudioQualityTier.Immersive
+    MusicQuality.ImmersiveSurround,
+    MusicQuality.Dolby -> AudioQualityTier.Immersive
     MusicQuality.UltraClearMaster -> AudioQualityTier.Master
 }

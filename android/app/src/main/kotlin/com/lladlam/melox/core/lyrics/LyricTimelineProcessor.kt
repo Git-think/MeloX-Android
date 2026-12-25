@@ -52,22 +52,37 @@ object LyricTimelineProcessor {
     fun activeTimedLineIndexes(document: LyricsDocument, positionMs: Long): Set<Int> =
         document.lines.mapIndexedNotNull { index, line ->
             index.takeIf {
-                positionMs >= line.timeMs && positionMs < effectiveLineEndMs(line)
+                positionMs >= leadStartMs(line) && positionMs < effectiveLineEndMs(line)
             }
         }.toSet()
+
+    private fun leadStartMs(line: LyricLine): Long = if (line.accompaniment.isEmpty()) {
+        line.timeMs
+    } else {
+        line.syllables.minOfOrNull(LyricSyllable::startTimeMs) ?: line.timeMs
+    }
 
     private fun effectiveLineEndMs(line: LyricLine): Long {
         val durationEnd = line.durationMs?.takeIf { it > 0L }?.let { line.timeMs + it } ?: line.timeMs
         val syllableEnd = line.syllables.maxOfOrNull(LyricSyllable::endTimeMs) ?: line.timeMs
-        val accompanimentEnd = line.accompaniment.maxOfOrNull { accompaniment ->
-            maxOf(
-                accompaniment.durationMs?.takeIf { it > 0L }
-                    ?.let { accompaniment.timeMs + it } ?: accompaniment.timeMs,
-                accompaniment.syllables.maxOfOrNull(LyricSyllable::endTimeMs) ?: accompaniment.timeMs,
-            )
-        } ?: line.timeMs
+        // ⚠ 一行的时间窗**必须覆盖它自己的伴唱**。
+        //   70f69074 曾把「有伴唱的行」提前收在主音节结束处，注释是「别让伴唱延长主唱焦点」，
+        //   但副作用是：伴唱开唱时这一行已经算「非活动」，于是整行（包括主歌词）
+        //   掉进「未播放」的暗色里 —— 用户看到的就是「有伴唱的主歌词直接熄灭」。
+        //   主唱自己的焦点由 syllableEnd 决定就够了（见 leadStart/滚动用到的激活时间），
+        //   这里只负责「这一行还算不算活着」。
+        val accompanimentEnd = line.accompaniment.maxOfOrNull(::accompanimentEndMs) ?: line.timeMs
         return maxOf(durationEnd, syllableEnd, accompanimentEnd).coerceAtLeast(line.timeMs + 1L)
     }
+
+    internal fun accompanimentEndMs(vocal: LyricAccompaniment): Long = maxOf(
+        vocal.timeMs + (vocal.durationMs ?: 0L).coerceAtLeast(1L),
+        vocal.syllables.maxOfOrNull(LyricSyllable::endTimeMs) ?: vocal.timeMs,
+    )
+
+    internal fun accompanimentIsActive(vocal: LyricAccompaniment, positionMs: Long): Boolean =
+        positionMs >= (vocal.syllables.minOfOrNull(LyricSyllable::startTimeMs) ?: vocal.timeMs) &&
+            positionMs < accompanimentEndMs(vocal)
 
     /** Absolute song position of the next line or word boundary, if one exists. */
     fun nextEventTimeMs(document: LyricsDocument, positionMs: Long): Long? {
@@ -78,6 +93,7 @@ object LyricTimelineProcessor {
         }
         document.lines.forEach { line ->
             consider(line.timeMs)
+            consider(leadStartMs(line))
             if (line.durationMs != null || line.syllables.isNotEmpty() || line.accompaniment.isNotEmpty()) {
                 consider(effectiveLineEndMs(line))
             }
@@ -87,6 +103,7 @@ object LyricTimelineProcessor {
             }
             line.accompaniment.forEach { accompaniment ->
                 consider(accompaniment.timeMs)
+                consider(accompanimentEndMs(accompaniment))
                 accompaniment.syllables.forEach { syllable ->
                     consider(syllable.startTimeMs)
                     consider(syllable.endTimeMs)

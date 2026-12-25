@@ -31,6 +31,12 @@ test token; `examples/resolver` demonstrates a resolver for a foreign NetEase tr
 using a UNM-compatible `/match` service. See [catalog/authentication integration](../docs/plugin-system/05-capabilities-and-authentication.md)
 for method signatures, account management, OAuth2/PKCE setup and limits.
 
+Plugins that declare `playlistWrite` supply `writablePlaylists(page, pageSize, host)` and
+`addTrackToPlaylist(track, playlistId, host)`. List only playlists the active account can
+edit. Use the playlist's source-local ID and resolve without a value after a successful
+write. Propagate upstream refusal as a plugin error. This capability requires a host
+that recognizes `playlistWrite`.
+
 ## Build a plugin
 
 Node.js 20+ is recommended. From this directory:
@@ -92,8 +98,9 @@ is currently marked private and has not been published to npm.
 - `apiVersion`: `1`.
 - `platform`: `android`, `windows` or `web`; the current Android host supplies
   `android`. Windows/Web transports are not implemented in this repository.
-- `http.request({url, method?, headers?, body?, credential?})`: Promise of `{status, headers,
-  body}`; body is UTF-8 text, not a browser `Response`. GET/POST only. HTTP error
+- `http.request({url, method?, headers?, body?, maxResponseBytes?, credential?})`: Promise of `{status, headers,
+  body}`; body is UTF-8 text. Response bodies default to 64 KiB. `maxResponseBytes` requests a limit from
+  1 to 96 KiB. The serialized host response must fit within 128 KiB. HTTP error
   statuses are returned; transport/policy failures reject. Cookies are not managed
   globally, and response `Set-Cookie` is not exposed.
 - `account`: selected opaque `{id, displayName}` or `null`; never contains tokens.
@@ -140,7 +147,7 @@ manifest fixtures, not generated classes. Full model conformance is still pendin
 
 ## Install, update and debug
 
-Android Settings → Extensions → Music source plugins has Import/Update, Enable,
+Android Settings → Plugins has Import/Update, Enable,
 Disable and Uninstall actions. New installs are disabled. Enabling first loads the
 entry and checks declared methods in the worker, then registers the Provider.
 Select an enabled source in the service center, plugin Settings or existing Search screen.
@@ -161,3 +168,18 @@ NetEase. Downgrading to older MeloX releases is **not** validated as lossless.
 See [protocol](../docs/plugin-system/03-protocol-v1.md),
 [runtime/security](../docs/plugin-system/04-runtime-and-security.md) and
 [remaining work](../docs/plugin-system/remaining-work.md).
+
+### 界面扩展
+
+声明可选的 `ui` 能力与 `contributions`，实现 `uiPage` 和 `uiAction` 后，宿主可渲染插件页面并派发操作。查看 [界面示例](examples/ui/README.md) 和 [V1 界面协议](../docs/plugin-system/03-protocol-v1.md#声明式界面扩展)。
+
+`catalogSearch` declares only `searchPlaylists`, `searchAlbums`, and `searchArtists`. It does not declare lists, details, home, rankings, account access, or playback. Retain the previous package for older hosts that reject this new capability.
+
+### V1 library collection exclusions
+
+A V1 plugin with `userLibrary` may list one or both unsupported optional reads in
+`"unsupportedLibraryCollections": ["savedAlbums", "followedArtists"]`. The host hides those
+collections and refuses those calls; the field cannot add an operation or permission.
+Omit it for legacy behavior. Keep all four V1 exports for installation on older hosts;
+unsupported reads should return `UNSUPPORTED_OPERATION`, not a made-up empty collection.
+V2 catalog manifests do not use this field.

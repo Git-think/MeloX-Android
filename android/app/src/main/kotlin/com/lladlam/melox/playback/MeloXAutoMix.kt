@@ -63,7 +63,7 @@ data class MeloXAutoMixSettings(
     val tempoMatching: Boolean = true,
     val maxTempoAdjustment: Double = 0.10,
     val skipQuietOpening: Boolean = true,
-    val minimumConfidence: Double = 0.42,
+    val minimumConfidence: Double = DEFAULT_MINIMUM_CONFIDENCE,
     val analyzeStreaming: Boolean = true,
     val smartQueueAnalysisLimit: Int = 60,
     val fallback: MeloXAutoMixFallback = MeloXAutoMixFallback.Crossfade,
@@ -71,6 +71,13 @@ data class MeloXAutoMixSettings(
     companion object {
         /** 「不限」：智能队列全量分析（默认值之外的显式选择）。 */
         const val UNLIMITED_ANALYSIS = -1
+
+        const val DEFAULT_MINIMUM_CONFIDENCE = 0.23
+
+        internal fun readConfidence(read: (String, Float) -> Float): Double {
+            val stored = read("automix_minimum_confidence", DEFAULT_MINIMUM_CONFIDENCE.toFloat())
+            return if (stored.isFinite()) stored.toString().toDouble().coerceIn(0.2, 0.8) else DEFAULT_MINIMUM_CONFIDENCE
+        }
 
         /** -1 = 不限额；正数收敛到 10..500。 */
         private fun analysisLimit(stored: Int): Int =
@@ -92,7 +99,7 @@ data class MeloXAutoMixSettings(
                 tempoMatching = prefs.getBoolean("automix_tempo_matching", true),
                 maxTempoAdjustment = prefs.getFloat("automix_max_tempo_adjustment", 0.10f).toDouble().coerceIn(0.01, 0.10),
                 skipQuietOpening = prefs.getBoolean("automix_skip_quiet_opening", true),
-                minimumConfidence = prefs.getFloat("automix_minimum_confidence", 0.42f).toDouble().coerceIn(0.2, 0.8),
+                minimumConfidence = readConfidence(prefs::getFloat),
                 analyzeStreaming = prefs.getBoolean("automix_analyze_streaming", true),
                 smartQueueAnalysisLimit = analysisLimit(prefs.getInt("automix_smart_queue_analysis_limit", 60)),
                 fallback = enumValue("automix_fallback", MeloXAutoMixFallback.Crossfade, MeloXAutoMixFallback.entries.toTypedArray()),
@@ -118,6 +125,9 @@ data class MeloXAutoMixPlan(
     val incomingStartRate: Float = 1f,
     val incomingEndRate: Float = 1f,
     val usedSmartAnalysis: Boolean = false,
+    val profile: AutoMixProfile? = null,
+    val beatIndependent: Boolean = false,
+    val analysisMode: String = if (usedSmartAnalysis) "grid" else "ordinary",
 ) {
     val performsTransition: Boolean get() = durationMs > 0L
 }
@@ -146,7 +156,8 @@ object MeloXAutoMixPlanner {
         val duration = requestedDuration.coerceIn(MIN_DURATION_MS, available)
         if (duration < MIN_DURATION_MS) return MeloXAutoMixPlan(0L, 0L)
 
-        val incomingStart = if (settings.skipQuietOpening) incoming.firstAudibleMs.coerceAtLeast(0L) else 0L
+        // Summary-only input has no per-channel silence evidence.
+        val incomingStart = 0L
         val rates = if (settings.tempoMatching) tempoRates(outgoing.bpm, incoming.bpm, settings.maxTempoAdjustment) else 1f to 1f
         return MeloXAutoMixPlan(
             durationMs = duration,
@@ -213,6 +224,25 @@ object MeloXAutoMixEnvelope {
             MeloXAutoMixFadeCurve.Smooth -> Gains((1.0 - smooth).toFloat(), smooth.toFloat())
             MeloXAutoMixFadeCurve.Linear -> Gains((1.0 - p).toFloat(), p.toFloat())
         }
+    }
+
+    fun contentDuration(durationMs: Long, start: Float, end: Float, progress: Double = 1.0): Double {
+        val p = progress.coerceIn(0.0, 1.0)
+        val integral = p * p * p * (1 - p / 2)
+        return durationMs * (start * p + (end - start) * integral)
+    }
+
+    fun progress(contentMs: Long, durationMs: Long, start: Float, end: Float): Double {
+        if (contentMs <= 0) return 0.0
+        if (contentMs >= contentDuration(durationMs, start, end)) return 1.0
+        if (start == end) return contentMs / (durationMs.toDouble() * start)
+        var low = 0.0
+        var high = 1.0
+        repeat(18) {
+            val middle = (low + high) / 2
+            if (contentDuration(durationMs, start, end, middle) < contentMs) low = middle else high = middle
+        }
+        return (low + high) / 2
     }
 
     fun rate(start: Float, end: Float, progress: Double): Float {

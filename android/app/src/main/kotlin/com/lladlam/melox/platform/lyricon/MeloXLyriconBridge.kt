@@ -185,7 +185,7 @@ object MeloXLyriconBridge {
 
     private fun lyriconPosition(context: Context, mediaId: String?, positionMs: Long): Long {
         val identity = mediaId?.let(PlaybackTrackIdentity::decode)
-        val offset = if (identity?.sourceId?.builtIn == MusicSource.Bilibili) {
+        val offset = if (identity != null && (identity.sourceId.builtIn == MusicSource.Bilibili || identity.sourceId.builtIn == null)) {
             BilibiliLyricOffsetStore.read(context, identity.value)
         } else 0
         val advance = MeloXSettingsRuntime.lyricAdvanceMs + offset

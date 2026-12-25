@@ -17,7 +17,13 @@ object JellyfinSessionStore {
     private const val KeyAlias = "melox_jellyfin_session_key"
 
     fun read(context: Context): JellyfinSession {
-        val encoded = preferences(context).getString(SessionKey, null) ?: return JellyfinSession()
+        return decode(snapshot(context))
+    }
+
+    internal fun snapshot(context: Context): String? = preferences(context).getString(SessionKey, null)
+
+    internal fun decode(encoded: String?): JellyfinSession {
+        if (encoded == null) return JellyfinSession()
         return runCatching {
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
             val iv = packed.copyOfRange(0, 12)
